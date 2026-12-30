@@ -1,12 +1,12 @@
-# Moss 2.0 development build · Android
+# Moss 2.0.0 · Android
 
-Use disposable copies until Android migration, recovery and interrupted writes have passed device testing. Do not uninstall 1.x to install a differently signed test APK. Uninstalling clears private files and device keys.
+Use disposable copies until Android migration, recovery and interrupted writes have passed device testing. Keep 1.x installed until you have recovered and verified all private media there. Version 2 cannot access the old private sandbox. Uninstalling clears private files and device keys.
 
 - Long press items in Photos and open **Tools**. Try albums with paths such as Travel/Assam, tags, a journal entry or voice note. Browse them under Profile. Only text notes and tags are searchable. Voice recordings stay in app storage outside the vault.
 - Select photos for a PIN-gated guest grid or slideshow, offline indexing, a clean JPEG share, compression, a printable PDF, a GPS map or a best-shot comparison. Guest mode restricts navigation inside Moss only. Indexing is opt-in and uses bundled Latin OCR, image labels and face counts. Face detection does not identify people. Search looks up words from indexed items. The map uses public domain Natural Earth 1:110m land polygons and depends on readable photo coordinates. Video trims snap to keyframes.
 - Open the locked folder with a PIN. Enable device authentication or whole-app locking there. New vault files and the index use Tink streaming AEAD. The existing PIN is an application gate. Legacy media stays unencrypted until **Encrypt legacy files** is used. Protect the device itself. Playback and camera capture use temporary plaintext files in private storage.
 - Export the vault as an AES ZIP with a unique high-entropy passphrase. Keep the passphrase separately. Test importing on a second device before removing anything. Only vault media and its catalog are included. The share sheet sends the archive to the destination you choose. Regular albums, tags and voice notes are local. Imports append items.
-- Flutter 3.50.4, JDK 21. Run `flutter pub get`, `flutter analyze --no-fatal-infos`, `flutter test`, then `flutter build apk --release --target-platform android-arm64`. Release mode currently uses a development signing key. Verify the merged APK's permissions before distribution.
+- Flutter 3.50.4, JDK 21. Run `flutter pub get`, `flutter analyze --no-fatal-infos`, `flutter test`, then `flutter build apk --release --target-platform android-arm64`. The v2 package com.moss.gallery.v2 installs beside 1.x. Set MOSS_KEYSTORE and MOSS_STORE_PASSWORD for distribution. CI builds without them use an ephemeral test signature. Verify the merged APK's permissions before distribution.
 
 ## 1.x reference
 

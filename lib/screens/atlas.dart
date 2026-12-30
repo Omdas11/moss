@@ -24,6 +24,14 @@ class _AtlasState extends State<Atlas> {
   }
 
   Future<void> load() async {
+    await PhotoManager.requestPermissionExtend(
+      requestOption: const PermissionRequestOption(
+        androidPermission: AndroidPermission(
+          type: RequestType.common,
+          mediaLocation: true,
+        ),
+      ),
+    );
     final data = jsonDecode(await rootBundle.loadString('assets/land.geojson'));
     for (final shape in data['features']) {
       for (final ring in shape['geometry']['coordinates']) {

@@ -35,6 +35,7 @@ class _LockedScreenState extends State<LockedScreen>
     }
   }
 
+  String? album;
   bool _unlocked = false;
   final _pinController = TextEditingController();
   String? _error;
@@ -115,13 +116,46 @@ class _LockedScreenState extends State<LockedScreen>
                   'Unlocking moves them back.',
                 ),
                 const SizedBox(height: 12),
-                for (final item in gallery.locked)
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('All'),
+                      selected: album == null,
+                      onSelected: (_) => setState(() => album = null),
+                    ),
+                    for (final name
+                        in gallery.locked
+                            .map((e) => e.album)
+                            .where((e) => e.isNotEmpty)
+                            .toSet())
+                      ChoiceChip(
+                        label: Text(name),
+                        selected: album == name,
+                        onSelected: (_) => setState(() => album = name),
+                      ),
+                  ],
+                ),
+                const Text('Hold an item to assign a private album.'),
+                for (final item in gallery.locked.where(
+                  (e) => album == null || e.album == album,
+                ))
                   Card(
                     child: ListTile(
                       onTap: () => Navigator.push(
                         context,
                         MaterialPageRoute(builder: (_) => VaultPreview(item)),
                       ),
+                      onLongPress: () async {
+                        final name = await input(
+                          context,
+                          'Private album · blank to remove',
+                        );
+                        if (name != null && _unlocked && mounted) {
+                          await gallery.privateAlbum(item, name);
+                          if (mounted) setState(() => album = null);
+                        }
+                      },
                       leading: Icon(item.isVideo ? Icons.movie : Icons.image),
                       title: Text(item.title),
                       subtitle: Text(GalleryProvider.formatBytes(item.size)),

@@ -34,7 +34,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('Theme'), findsOneWidget);
     expect(find.text('Moss Emerald'), findsOneWidget);
-    expect(find.text('Version 2.0.0-dev.1'), findsOneWidget);
+    expect(find.text('Version 2.0.0'), findsOneWidget);
   });
 
   test('Six themes, each resolvable to light and dark', () {

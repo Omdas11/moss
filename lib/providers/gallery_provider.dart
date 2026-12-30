@@ -113,6 +113,7 @@ class LockedItem {
     required this.title,
     required this.isVideo,
     required this.lockedAt,
+    this.album = '',
     required this.filePath,
     required this.width,
     required this.height,
@@ -124,6 +125,7 @@ class LockedItem {
     id: j['id'] as String,
     title: j['title'] as String? ?? 'Photo',
     isVideo: j['isVideo'] as bool? ?? false,
+    album: j['album'] as String? ?? '',
     lockedAt: DateTime.fromMillisecondsSinceEpoch(j['lockedAt'] as int),
     filePath: j['filePath'] as String,
     width: j['width'] as int? ?? 0,
@@ -136,6 +138,7 @@ class LockedItem {
     'id': id,
     'title': title,
     'isVideo': isVideo,
+    'album': album,
     'lockedAt': lockedAt.millisecondsSinceEpoch,
     'filePath': filePath,
     'width': width,
@@ -147,6 +150,7 @@ class LockedItem {
   final String id;
   final String title;
   final bool isVideo;
+  final String album;
   final DateTime lockedAt;
   final String filePath;
   final int width;
@@ -1196,7 +1200,21 @@ class GalleryProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool verifyPin(String pin) => _pinHash == _pinHashOf(pin);
+  int _misses = 0;
+  final Stopwatch _pinClock = Stopwatch()..start();
+  int _retryAfter = 0;
+  bool verifyPin(String pin) {
+    if (_pinClock.elapsedMilliseconds < _retryAfter) return false;
+    if (_pinHash == _pinHashOf(pin)) {
+      _misses = 0;
+      return true;
+    }
+    if (++_misses >= 5) {
+      _retryAfter = _pinClock.elapsedMilliseconds + 30000;
+      _misses = 0;
+    }
+    return false;
+  }
 
   Future<bool> lockAsset(AssetEntity asset) async {
     if (Vault.blocked.contains('locked')) return false;
@@ -1258,6 +1276,14 @@ class GalleryProvider extends ChangeNotifier {
     await _saveFavourites();
     notifyListeners();
     return true;
+  }
+
+  Future<void> privateAlbum(LockedItem item, String name) async {
+    final i = locked.indexOf(item);
+    if (i < 0) return;
+    locked[i] = LockedItem.fromJson({...item.toJson(), 'album': name});
+    await _saveLocked();
+    notifyListeners();
   }
 
   Future<void> capturePrivate(File src) async {
