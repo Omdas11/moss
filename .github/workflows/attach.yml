@@ -1,0 +1,24 @@
+name: Attach verified Moss 2.0.0 APK
+on:
+  push:
+    branches: [distribution-v2.0.0]
+permissions:
+  contents: write
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify signed file
+        run: |
+          set -eu
+          unzip Moss-v2.0.0-arm64.zip
+          echo 'e1d8a4386bee01735103bba2ebde7bf5a857fb2d501718e7c449176dadf3975c  Moss-v2.0.0-arm64.apk' | sha256sum -c -
+          sha256sum -c Moss-v2.0.0-arm64.apk.sha256
+      - name: Attach to existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload v2.0.0 Moss-v2.0.0-arm64.apk Moss-v2.0.0-arm64.apk.sha256 -R Omdas11/moss
