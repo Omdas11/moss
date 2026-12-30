@@ -26,6 +26,39 @@ class _EditScreenState extends State<EditScreen> {
   Uint8List? _bytes;
   bool _loading = true;
   int _quarterTurns = 0; // 0..3, each = 90° clockwise
+  double _brightness = 1, _contrast = 1, _saturation = 1;
+  int _control = 0;
+  List<double> get _matrix {
+    final sat = _saturation, c = _contrast, b = _brightness;
+    final t = 128 * (1 - c), k = b * c;
+    final r = .2126 * (1 - sat) * k,
+        g = .7152 * (1 - sat) * k,
+        blue = .0722 * (1 - sat) * k,
+        d = sat * k;
+    return [
+      r + d,
+      g,
+      blue,
+      0,
+      t,
+      r,
+      g + d,
+      blue,
+      0,
+      t,
+      r,
+      g,
+      blue + d,
+      0,
+      t,
+      0,
+      0,
+      0,
+      1,
+      0,
+    ];
+  }
+
   double _straighten = 0; // -45..45 degrees
   String _crop = 'Original';
 
@@ -59,7 +92,12 @@ class _EditScreenState extends State<EditScreen> {
       }
       return;
     }
-    var out = decoded;
+    var out = img.adjustColor(
+      img.bakeOrientation(decoded),
+      brightness: _brightness,
+      contrast: _contrast,
+      saturation: _saturation,
+    );
     // Straighten first (small angle), then 90° steps, then crop.
     if (_straighten != 0) {
       out = img.copyRotate(out, angle: _straighten);
@@ -125,97 +163,120 @@ class _EditScreenState extends State<EditScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _bytes == null
-              ? const Center(child: Text('Could not load this photo.'))
-              : Column(
+          ? const Center(child: Text('Could not load this photo.'))
+          : Column(
+              children: [
+                Expanded(
+                  child: Center(
+                    child: Transform.rotate(
+                      angle:
+                          (_quarterTurns * 90 + _straighten) *
+                          3.141592653589793 /
+                          180,
+                      child: ColorFiltered(
+                        colorFilter: ColorFilter.matrix(_matrix),
+                        child: Image.memory(_bytes!, fit: BoxFit.contain),
+                      ),
+                    ),
+                  ),
+                ),
+                Row(
                   children: [
+                    DropdownButton<int>(
+                      value: _control,
+                      items: [
+                        for (final e in [
+                          'Brightness',
+                          'Contrast',
+                          'Saturation',
+                        ].asMap().entries)
+                          DropdownMenuItem(value: e.key, child: Text(e.value)),
+                      ],
+                      onChanged: (v) => setState(() => _control = v!),
+                    ),
                     Expanded(
-                      child: Center(
-                        child: Transform.rotate(
-                          angle: (_quarterTurns * 90 + _straighten) *
-                              3.141592653589793 /
-                              180,
-                          child: Image.memory(_bytes!, fit: BoxFit.contain),
-                        ),
-                      ),
-                    ),
-                    const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 16),
-                      child: Text(
-                        'Light edit only — crop, straighten, rotate. '
-                        'Saved as a new copy; the original stays untouched.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 12, color: Colors.grey),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    // Crop presets
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: Row(
-                        children: [
-                          for (final c in _crops)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 8),
-                              child: ChoiceChip(
-                                label: Text(c),
-                                selected: _crop == c,
-                                onSelected: (_) =>
-                                    setState(() => _crop = c),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    // Straighten slider
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.straighten),
-                          Expanded(
-                            child: Slider(
-                              value: _straighten,
-                              min: -45,
-                              max: 45,
-                              divisions: 90,
-                              label: '${_straighten.round()}°',
-                              onChanged: (v) =>
-                                  setState(() => _straighten = v),
-                            ),
-                          ),
-                          Text('${_straighten.round()}°'),
-                        ],
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 20),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                        children: [
-                          FilledButton.tonalIcon(
-                            onPressed: () => setState(
-                              () => _quarterTurns =
-                                  (_quarterTurns + 1) % 4,
-                            ),
-                            icon: const Icon(Icons.rotate_right),
-                            label: const Text('Rotate 90°'),
-                          ),
-                          FilledButton.tonalIcon(
-                            onPressed: () => setState(() {
-                              _quarterTurns = 0;
-                              _straighten = 0;
-                              _crop = 'Original';
-                            }),
-                            icon: const Icon(Icons.restart_alt),
-                            label: const Text('Reset'),
-                          ),
-                        ],
+                      child: Slider(
+                        value: [_brightness, _contrast, _saturation][_control],
+                        min: 0,
+                        max: 2,
+                        onChanged: (v) => setState(() {
+                          if (_control == 0) {
+                            _brightness = v;
+                          } else if (_control == 1) {
+                            _contrast = v;
+                          } else {
+                            _saturation = v;
+                          }
+                        }),
                       ),
                     ),
                   ],
                 ),
+                // Crop presets
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Row(
+                    children: [
+                      for (final c in _crops)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: Text(c),
+                            selected: _crop == c,
+                            onSelected: (_) => setState(() => _crop = c),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                // Straighten slider
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.straighten),
+                      Expanded(
+                        child: Slider(
+                          value: _straighten,
+                          min: -45,
+                          max: 45,
+                          divisions: 90,
+                          label: '${_straighten.round()}°',
+                          onChanged: (v) => setState(() => _straighten = v),
+                        ),
+                      ),
+                      Text('${_straighten.round()}°'),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 20),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      FilledButton.tonalIcon(
+                        onPressed: () => setState(
+                          () => _quarterTurns = (_quarterTurns + 1) % 4,
+                        ),
+                        icon: const Icon(Icons.rotate_right),
+                        label: const Text('Rotate 90°'),
+                      ),
+                      FilledButton.tonalIcon(
+                        onPressed: () => setState(() {
+                          _quarterTurns = 0;
+                          _straighten = 0;
+                          _crop = 'Original';
+                        }),
+                        icon: const Icon(Icons.restart_alt),
+                        label: const Text('Reset'),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
     );
   }
 }

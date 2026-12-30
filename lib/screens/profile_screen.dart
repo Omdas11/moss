@@ -1,3 +1,5 @@
+import 'workbench.dart';
+
 import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:provider/provider.dart';
@@ -55,6 +57,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 110),
         children: [
+          ListTile(
+            leading: const Icon(Icons.auto_stories),
+            title: const Text("Albums, tags & journal"),
+            subtitle: const Text("Browse by collection or date"),
+            onTap: () => pushMoss(context, const Notebooks()),
+          ),
           // Identity
           Card(
             child: Padding(
@@ -98,8 +106,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           GridView.builder(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            gridDelegate:
-                const SliverGridDelegateWithFixedCrossAxisCount(
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: 3,
               mainAxisSpacing: 12,
               crossAxisSpacing: 12,
@@ -116,9 +123,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(20),
                     border: Border.all(
-                      color: selected
-                          ? scheme.primary
-                          : scheme.outlineVariant,
+                      color: selected ? scheme.primary : scheme.outlineVariant,
                       width: selected ? 2.5 : 1,
                     ),
                     color: scheme.surfaceContainerLow,
@@ -186,10 +191,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         child: Text(
                           gallery.sizesComplete
                               ? '${GalleryProvider.formatBytes(gallery.totalKnownBytes)} '
-                                  'in $photos photos & $videos videos'
+                                    'in $photos photos & $videos videos'
                               : 'Scanning sizes… '
-                                  '${GalleryProvider.formatBytes(gallery.totalKnownBytes)} '
-                                  'so far (${gallery.sizes.length}/${gallery.assets.length} files)',
+                                    '${GalleryProvider.formatBytes(gallery.totalKnownBytes)} '
+                                    'so far (${gallery.sizes.length}/${gallery.assets.length} files)',
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                       ),
@@ -205,16 +210,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   // Segmented bar: photos vs videos (a true partition).
                   _SegmentedBar(
                     segments: [
-                      (
-                        gallery.photosBytes,
-                        scheme.primary,
-                        'Photos',
-                      ),
-                      (
-                        gallery.videosBytes,
-                        scheme.tertiary,
-                        'Videos',
-                      ),
+                      (gallery.photosBytes, scheme.primary, 'Photos'),
+                      (gallery.videosBytes, scheme.tertiary, 'Videos'),
                     ],
                   ),
                   const SizedBox(height: 12),
@@ -317,9 +314,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             child: ListTile(
               leading: const Icon(Icons.bug_report_outlined),
               title: const Text('Diagnostics & logs'),
-              subtitle: const Text(
-                'App log — helpful when reporting a bug',
-              ),
+              subtitle: const Text('App log — helpful when reporting a bug'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => pushMoss(context, const LogsScreen()),
             ),
@@ -328,10 +323,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           Center(
             child: Text(
               'Moss is fully offline — no account, no cloud, no uploads.',
-              style: TextStyle(
-                color: scheme.onSurfaceVariant,
-                fontSize: 12,
-              ),
+              style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12),
               textAlign: TextAlign.center,
             ),
           ),
@@ -354,9 +346,7 @@ class _Swatch extends StatelessWidget {
       decoration: BoxDecoration(
         color: color,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: Theme.of(context).colorScheme.outlineVariant,
-        ),
+        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
       ),
     );
   }
@@ -436,9 +426,9 @@ class _BreakdownRow extends StatelessWidget {
                   child: LinearProgressIndicator(
                     value: total > 0 ? bytes / total : 0,
                     minHeight: 6,
-                    backgroundColor: Theme.of(
-                      context,
-                    ).colorScheme.surfaceContainerHighest,
+                    backgroundColor: Theme.of(context)
+                        .colorScheme
+                        .surfaceContainerHighest,
                     color: color,
                   ),
                 ),

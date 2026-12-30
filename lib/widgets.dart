@@ -1,3 +1,5 @@
+import 'screens/workbench.dart';
+
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -25,11 +27,10 @@ Future<T?> pushMoss<T>(BuildContext context, Widget page) {
         return FadeTransition(
           opacity: curved,
           child: SlideTransition(
-            position:
-                Tween<Offset>(
-                  begin: const Offset(0, 0.04),
-                  end: Offset.zero,
-                ).animate(curved),
+            position: Tween<Offset>(
+              begin: const Offset(0, 0.04),
+              end: Offset.zero,
+            ).animate(curved),
             child: child,
           ),
         );
@@ -48,10 +49,7 @@ class MossLogo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return CustomPaint(
-      size: Size.square(size),
-      painter: _MossLogoPainter(),
-    );
+    return CustomPaint(size: Size.square(size), painter: _MossLogoPainter());
   }
 }
 
@@ -107,11 +105,7 @@ class _MossLogoPainter extends CustomPainter {
       canvas.translate(cx, cy);
       canvas.rotate(angle);
       canvas.drawOval(
-        Rect.fromCenter(
-          center: Offset.zero,
-          width: w * 0.13,
-          height: h * 0.26,
-        ),
+        Rect.fromCenter(center: Offset.zero, width: w * 0.13, height: h * 0.26),
         fill(color),
       );
       canvas.restore();
@@ -297,10 +291,7 @@ class AssetListRow extends StatelessWidget {
       child: ListTile(
         onTap: onTap,
         onLongPress: onLongPress,
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 12,
-          vertical: 4,
-        ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         leading: ClipRRect(
           borderRadius: BorderRadius.circular(12),
           child: SizedBox(
@@ -377,6 +368,11 @@ class SelectionActionBar extends StatelessWidget {
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
+                  _Action(
+                    icon: Icons.auto_awesome,
+                    label: "Tools",
+                    onTap: () => tools(context),
+                  ),
                   _Action(
                     icon: Icons.copy,
                     label: 'Copy',
@@ -456,9 +452,7 @@ class SelectionActionBar extends StatelessWidget {
     await gallery.moveManyToTrash(items);
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('${items.length} moved to trash (30 days).'),
-        ),
+        SnackBar(content: Text('${items.length} moved to trash (30 days).')),
       );
     }
   }
@@ -472,9 +466,8 @@ class SelectionActionBar extends StatelessWidget {
     }
     gallery.clearSelection();
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Added to favourites.')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Added to favourites.')));
     }
   }
 
@@ -484,9 +477,7 @@ class SelectionActionBar extends StatelessWidget {
   ) async {
     if (!gallery.hasPin) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Set a PIN in the Locked folder first.'),
-        ),
+        const SnackBar(content: Text('Set a PIN in the Locked folder first.')),
       );
       return;
     }
@@ -497,9 +488,9 @@ class SelectionActionBar extends StatelessWidget {
     }
     gallery.clearSelection();
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('$count moved to locked folder.')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('$count moved to locked folder.')));
     }
   }
 
@@ -520,11 +511,7 @@ class SelectionActionBar extends StatelessWidget {
 }
 
 class _Action extends StatelessWidget {
-  const _Action({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
+  const _Action({required this.icon, required this.label, required this.onTap});
 
   final IconData icon;
   final String label;
@@ -532,11 +519,7 @@ class _Action extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return IconButton(
-      icon: Icon(icon),
-      tooltip: label,
-      onPressed: onTap,
-    );
+    return IconButton(icon: Icon(icon), tooltip: label, onPressed: onTap);
   }
 }
 
@@ -574,9 +557,9 @@ Future<(String, bool)?> showDestinationPicker(
                   FilledButton(
                     onPressed: controller.text.trim().isEmpty
                         ? null
-                        : () => Navigator.of(ctx).pop(
-                              (controller.text.trim(), true),
-                            ),
+                        : () =>
+                              Navigator.of(ctx)
+                                  .pop((controller.text.trim(), true)),
                     child: const Text('Create new folder'),
                   ),
                   const SizedBox(height: 16),
@@ -621,10 +604,10 @@ class ThemeModeButton extends StatelessWidget {
         themeProvider.mode == MossThemeMode.light
             ? Icons.light_mode
             : themeProvider.mode == MossThemeMode.dark
-                ? Icons.dark_mode
-                : themeProvider.mode == MossThemeMode.amoled
-                    ? Icons.nightlight_round
-                    : Icons.brightness_auto,
+            ? Icons.dark_mode
+            : themeProvider.mode == MossThemeMode.amoled
+            ? Icons.nightlight_round
+            : Icons.brightness_auto,
       ),
       tooltip: 'Theme: ${themeProvider.mode.label}',
       onPressed: () => themeProvider.cycle(),

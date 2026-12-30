@@ -1,3 +1,4 @@
+import 'package:shared_preferences/shared_preferences.dart';
 // Moss smoke tests: the app boots to the Photos tab without crashing.
 // Note: on a device without photo permission it shows the permission prompt;
 // in tests (no permission) the app still builds the shell.
@@ -8,8 +9,10 @@ import 'package:moss/main.dart';
 import 'package:moss/theme.dart';
 
 void main() {
-  testWidgets('Moss boots with floating nav and permission prompt',
-      (tester) async {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+  testWidgets('Moss boots with floating nav and permission prompt', (
+    tester,
+  ) async {
     await tester.pumpWidget(const MossApp());
     await tester.pump();
     // Floating pill nav: 4 tabs.
@@ -31,7 +34,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('Theme'), findsOneWidget);
     expect(find.text('Moss Emerald'), findsOneWidget);
-    expect(find.text('Version 1.1.1'), findsOneWidget);
+    expect(find.text('Version 2.0.0-dev.1'), findsOneWidget);
   });
 
   test('Six themes, each resolvable to light and dark', () {

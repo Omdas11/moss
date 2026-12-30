@@ -18,6 +18,59 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var pendingPermissionResult: MethodChannel.Result? = null
 
+    private var recorder: android.media.MediaRecorder? = null
+    private var player: android.media.MediaPlayer? = null
+    private var pendingMic: MethodChannel.Result? = null
+    private fun stopAudio(){
+        recorder?.let { runCatching { it.stop() };it.release() }
+        recorder=null
+        player?.release()
+        player=null
+    }
+    override fun onPause(){
+        stopAudio()
+        super.onPause()
+    }
+    private fun registerVoice(engine: FlutterEngine){
+        MethodChannel(engine.dartExecutor.binaryMessenger,"moss.voice").setMethodCallHandler { call, result ->
+            try {
+                stopAudio()
+                if(call.method=="permission"){
+                    if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){
+                        result.success(true)
+                    }else{
+                        pendingMic=result
+                        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO),1002)
+                    }
+                }else{
+                    val id=call.arguments as? String
+                    if(id!=null){
+                        require(id.matches(Regex("[0-9]+")))
+                        val path=java.io.File(filesDir,"note-$id.m4a").absolutePath
+                        when(call.method){
+                            "record" -> {
+                                recorder=android.media.MediaRecorder()
+                                recorder!!.apply{
+                                    setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
+                                    setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+                                    setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
+                                    setOutputFile(path)
+                                    prepare()
+                                    start()
+                                }
+                            }
+                            "play" -> {
+                                player=android.media.MediaPlayer()
+                                player!!.apply{setDataSource(path);prepare();start()}
+                            }
+                            "remove" -> java.io.File(path).delete()
+                        }
+                    }
+                    result.success(null)
+                }
+            }catch(e:Exception){ stopAudio();result.error("VOICE","Could not use audio",null) }
+        }
+    }
     companion object {
         private const val NOTIFICATION_PERMISSION_CODE = 1001
         private const val CHANNEL_ID = "moss_updates"
@@ -25,6 +78,9 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        cacheDir.listFiles()?.filter { it.name.startsWith("moss-preview-") }?.forEach { it.delete() }
+        MossTools(this, flutterEngine)
+        registerVoice(flutterEngine)
         // Moss is fully offline: this channel only reads local disk stats.
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -126,6 +182,10 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if(requestCode==1002){
+            pendingMic?.success(grantResults.firstOrNull()==PackageManager.PERMISSION_GRANTED)
+            pendingMic=null
+        }
         if (requestCode == NOTIFICATION_PERMISSION_CODE) {
             val granted = grantResults.isNotEmpty() &&
                 grantResults[0] == PackageManager.PERMISSION_GRANTED

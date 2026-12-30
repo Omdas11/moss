@@ -1,3 +1,5 @@
+import 'screens/app_gate.dart';
+
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -100,6 +102,7 @@ class MossApp extends StatelessWidget {
             title: 'Moss',
             debugShowCheckedModeBanner: false,
             theme: themeProvider.resolve(brightness),
+            builder: (_, child) => AppGate(child!),
             home: const MainShell(),
           );
         },
@@ -185,9 +188,7 @@ class _FloatingNav extends StatelessWidget {
       elevation: 8,
       shadowColor: Colors.black.withValues(alpha: 0.25),
       color: scheme.surfaceContainerHigh,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(32),
-      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(32)),
       clipBehavior: Clip.antiAlias,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -236,9 +237,7 @@ class _NavItem extends StatelessWidget {
         curve: Curves.easeOutCubic,
         padding: const EdgeInsets.symmetric(vertical: 8),
         decoration: BoxDecoration(
-          color: selected
-              ? scheme.secondaryContainer
-              : Colors.transparent,
+          color: selected ? scheme.secondaryContainer : Colors.transparent,
           borderRadius: BorderRadius.circular(24),
         ),
         child: Column(
@@ -261,8 +260,7 @@ class _NavItem extends StatelessWidget {
               label,
               style: TextStyle(
                 fontSize: 11,
-                fontWeight:
-                    selected ? FontWeight.w700 : FontWeight.w500,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                 color: selected
                     ? scheme.onSecondaryContainer
                     : scheme.onSurfaceVariant,
