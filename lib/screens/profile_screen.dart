@@ -14,32 +14,31 @@ import 'logs_screen.dart';
 /// Profile tab: Moss logo + version, theme picker (6 themes + mode),
 /// and a storage breakdown. Fully offline.
 class ProfileScreen extends StatefulWidget {
-  const ProfileScreen({super.key});
+  const ProfileScreen({super.key, this.active = true});
+  final bool active;
 
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  bool _sizesStarted = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (!_sizesStarted) {
-      _sizesStarted = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final gallery = context.read<GalleryProvider>();
-        gallery.ensureSizes();
-        gallery.refreshFreeSpace();
-      });
-    }
-  }
-
+  bool _wasActive = false;
   @override
   Widget build(BuildContext context) {
     final gallery = context.watch<GalleryProvider>();
     final themeProvider = context.watch<ThemeProvider>();
+    final active = widget.active && gallery.hasPermission && !gallery.loading;
+    if (active) {
+      final entered = !_wasActive;
+      if (entered || (!gallery.sizesComplete && !gallery.sizesUnavailable)) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !widget.active || gallery.loading) return;
+          gallery.ensureSizes();
+          if (entered) gallery.refreshFreeSpace();
+        });
+      }
+    }
+    _wasActive = active;
     final scheme = Theme.of(context).colorScheme;
 
     final photos = gallery.assets
@@ -189,16 +188,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     children: [
                       Expanded(
                         child: Text(
-                          gallery.sizesComplete
-                              ? '${GalleryProvider.formatBytes(gallery.totalKnownBytes)} '
-                                    'in $photos photos & $videos videos'
-                              : 'Scanning sizes… '
-                                    '${GalleryProvider.formatBytes(gallery.totalKnownBytes)} '
-                                    'so far (${gallery.sizes.length}/${gallery.assets.length} files)',
+                          gallery.storageSummary,
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                       ),
-                      if (!gallery.sizesComplete)
+                      if (gallery.sizesUnavailable)
+                        IconButton(
+                          onPressed: gallery.ensureSizes,
+                          icon: const Icon(Icons.refresh),
+                          tooltip: 'Retry sizes',
+                        ),
+                      if (gallery.hasPermission &&
+                          !gallery.sizesComplete &&
+                          !gallery.sizesUnavailable)
                         const SizedBox(
                           width: 16,
                           height: 16,

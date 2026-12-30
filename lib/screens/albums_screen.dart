@@ -169,9 +169,8 @@ class AlbumsScreen extends StatelessWidget {
           icon: Icons.storage,
           title: 'Storage',
           subtitle: gallery.sizesComplete
-              ? '${GalleryProvider.formatBytes(gallery.totalKnownBytes)} '
-                  'in photos & videos'
-              : 'Tap to scan sizes — ${GalleryProvider.formatBytes(gallery.totalKnownBytes)} found so far',
+              ? gallery.storageSummary
+              : 'Tap to view storage',
           onTap: () => _showStorage(context, gallery),
         ),
         const SizedBox(height: 8),
@@ -234,12 +233,13 @@ class AlbumsScreen extends StatelessWidget {
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
                   const SizedBox(height: 8),
-                  Text(
-                    g.sizesComplete
-                        ? 'Total: ${GalleryProvider.formatBytes(g.totalKnownBytes)} '
-                            'across ${g.assets.length} items'
-                        : 'Scanning sizes… ${GalleryProvider.formatBytes(g.totalKnownBytes)} so far (${g.sizes.length}/${g.assets.length} files)',
-                  ),
+                  if (g.sizesUnavailable)
+                    TextButton(
+                      onPressed: g.ensureSizes,
+                      child: Text(g.storageSummary),
+                    )
+                  else
+                    Text(g.storageSummary),
                   const SizedBox(height: 16),
                   const Text(
                     'Biggest files first',

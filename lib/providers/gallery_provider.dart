@@ -368,7 +368,8 @@ class GalleryProvider extends ChangeNotifier {
     return list;
   }
 
-  int get totalKnownBytes => sizes.values.fold<int>(0, (p, e) => p + e);
+  int get totalKnownBytes =>
+      assets.fold<int>(0, (p, a) => p + (sizes[a.id] ?? 0));
 
   // ----- storage breakdown (Profile tab) -----
   int get photosBytes => assets
@@ -434,7 +435,15 @@ class GalleryProvider extends ChangeNotifier {
     }
   }
 
-  bool get sizesComplete => assets.isNotEmpty && sizes.length >= assets.length;
+  bool sizesComplete = false;
+  bool sizesUnavailable = false;
+  int get knownSizeCount => assets.where((a) => sizes.containsKey(a.id)).length;
+  String get storageSummary {
+    if (!hasPermission) return 'Allow media access to see storage.';
+    if (sizesUnavailable) return 'Sizes unavailable. Tap to retry.';
+    if (!sizesComplete) return 'Reading media sizes…';
+    return '${formatBytes(totalKnownBytes)} across $knownSizeCount of ${assets.length} items';
+  }
 
   List<AssetEntity> get biggestFiles {
     final list = assets.toList()
@@ -510,6 +519,10 @@ class GalleryProvider extends ChangeNotifier {
   /// the error when the first page does arrive.
   Future<void> loadLibrary() async {
     _loadGen++;
+    sizes.clear();
+    _sizing = null;
+    sizesComplete = false;
+    sizesUnavailable = false;
     final gen = _loadGen;
     loading = true;
     error = null;
@@ -562,6 +575,9 @@ class GalleryProvider extends ChangeNotifier {
     final first = await all.getAssetListPaged(page: 0, size: firstPageSize);
     if (gen != _loadGen) return;
     assets = List.of(first);
+    if (sort == SortMode.sizeLarge || minSizeBytes != null) {
+      unawaited(ensureSizes());
+    }
     error = null; // a late success after a timeout clears the error
     loadProgress = count == 0 ? 1 : first.length / count;
     loading = false;
@@ -576,7 +592,6 @@ class GalleryProvider extends ChangeNotifier {
       unawaited(_loadRemainingPages(all, count, first.length, gen));
     } else {
       loadProgress = 1;
-      unawaited(ensureSizes());
       MossLog().log('library', 'Load finished: $count assets');
       notifyListeners();
     }
@@ -611,7 +626,6 @@ class GalleryProvider extends ChangeNotifier {
     } finally {
       if (gen == _loadGen) {
         loadingMore = false;
-        unawaited(ensureSizes());
         MossLog().log(
           'library',
           'Background load finished: ${assets.length} assets',
@@ -863,26 +877,32 @@ class GalleryProvider extends ChangeNotifier {
 
   // ----- sizes / storage -----
 
-  /// Fills in file sizes for assets that don't have one yet. Runs in the
-  /// background in batches; the grid and storage meter update as it goes.
+  // A snapshot includes later pages too. Concurrent consumers share one call.
   Future<void>? _sizing;
-  Future<void> ensureSizes({int limit = 100000}) =>
-      _sizing ??= _readSizes(limit).whenComplete(() => _sizing = null);
-  Future<void> _readSizes(int limit) async {
-    var done = 0;
-    for (final a in assets.toList()) {
-      if (done >= limit) break;
-      if (sizes.containsKey(a.id)) continue;
-      try {
-        final f = await a.loadFile();
-        if (f != null) sizes[a.id] = await f.length();
-      } catch (_) {
-        // File unreadable — leave unknown.
+  Future<void> ensureSizes() {
+    if (!hasPermission || sizesComplete) return Future.value();
+    return _sizing ??= _readSizes(_loadGen);
+  }
+
+  Future<void> _readSizes(int generation) async {
+    sizesUnavailable = false;
+    try {
+      final result = await _storageChannel.invokeMapMethod<String, int>(
+        'getMediaSizes',
+      );
+      if (generation != _loadGen) return;
+      if (result == null) throw StateError('Missing size snapshot');
+      sizes.addAll(result);
+      sizesComplete = true;
+    } catch (_) {
+      if (generation != _loadGen) return;
+      sizesUnavailable = true;
+    } finally {
+      if (generation == _loadGen) {
+        _sizing = null;
+        notifyListeners();
       }
-      done++;
-      if (done % 250 == 0) notifyListeners();
     }
-    notifyListeners();
   }
 
   // ----- duplicates / similar / blurry scan -----
@@ -893,10 +913,7 @@ class GalleryProvider extends ChangeNotifier {
   /// Possible blurry = very few bytes per pixel for its resolution.
   /// All three are labelled honestly in the UI; nothing is auto-deleted.
   ///
-  /// File paths are resolved on the main thread, then files are hashed in
-  /// batches of ~20 inside isolates ([Isolate.run]) so the UI stays
-  /// responsive. [stopScan] cancels cleanly between batches and KEEPS the
-  /// results found so far (scanDone=true, partial results).
+  /// Only matching byte lengths need a file read. Stop between streams.
   Future<void> scanDuplicates() async {
     if (scanning) return;
     scanning = true;
@@ -911,31 +928,17 @@ class GalleryProvider extends ChangeNotifier {
     notifyListeners();
     MossLog().log('scan', 'Duplicate scan started');
     try {
-      final images = assets.where((a) => a.type == AssetType.image).toList();
-      // Step 1: resolve paths + sizes on the main thread (cheap metadata).
+      final generation = _loadGen;
+      await ensureSizes();
+      if (generation != _loadGen || !sizesComplete) {
+        throw StateError('Media sizes unavailable. Please retry.');
+      }
       final entries = <_ScanEntry>[];
-      for (var i = 0; i < images.length; i++) {
+      for (final a in assets) {
         if (_scanCancelled) break;
-        final a = images[i];
-        if (i % 25 == 0) {
-          scanStatus = 'Listing ${i + 1} of ${images.length} photos…';
-          scanProgress = (i / images.length) * 0.1;
-          notifyListeners();
-        }
-        File? file;
-        try {
-          file = await a.loadFile();
-        } catch (_) {
-          continue;
-        }
-        if (file == null) continue;
-        int size;
-        try {
-          size = await file.length();
-        } catch (_) {
-          continue;
-        }
-        sizes[a.id] = size;
+        if (a.type != AssetType.image) continue;
+        final size = sizes[a.id];
+        if (size == null || size <= 0) continue;
         final pixels = math.max(1, a.width * a.height);
         // Heuristic only: under 0.05 bytes per pixel is unusually small
         // for a photo of this resolution — likely blurry / low detail.
@@ -943,13 +946,13 @@ class GalleryProvider extends ChangeNotifier {
         entries.add(
           _ScanEntry(
             id: a.id,
-            path: file.path,
+            asset: a,
             size: size,
             dims: '${a.width}x${a.height}',
           ),
         );
       }
-      // Step 2: hash in batches of 20 inside isolates.
+      // Keep similarity grouping independent of exact-match candidates.
       final byHash = <String, List<String>>{};
       final byDims = <String, List<(String, int)>>{};
       for (final e in entries) {
@@ -963,8 +966,13 @@ class GalleryProvider extends ChangeNotifier {
       for (var i = 0; i < candidates.length && !_scanCancelled; i++) {
         final e = candidates[i];
         try {
-          final hash = await sha256.bind(File(e.path).openRead()).first;
+          final file = await e.asset.loadFile();
+          if (_scanCancelled) break;
+          if (file == null) continue;
+          final hash = await sha256.bind(file.openRead()).first;
           byHash.putIfAbsent(hash.toString(), () => []).add(e.id);
+        } on PlatformException {
+          continue;
         } on FileSystemException {
           continue;
         }
@@ -997,7 +1005,7 @@ class GalleryProvider extends ChangeNotifier {
           'Scan stopped by user — partial results: '
               '${duplicateGroups.length} duplicate groups so far',
         );
-      } else {
+      } else if (!scanStatus.startsWith("Scan failed:")) {
         MossLog().log(
           'scan',
           'Scan finished: ${duplicateGroups.length} duplicate groups, '
@@ -1609,13 +1617,13 @@ class GalleryProvider extends ChangeNotifier {
 class _ScanEntry {
   const _ScanEntry({
     required this.id,
-    required this.path,
+    required this.asset,
     required this.size,
     required this.dims,
   });
 
   final String id;
-  final String path;
+  final AssetEntity asset;
   final int size;
   final String dims;
 }

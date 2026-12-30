@@ -16,20 +16,6 @@ class PhotosScreen extends StatefulWidget {
 
 class _PhotosScreenState extends State<PhotosScreen> {
   double _scaleBase = 3;
-  bool _sizesStarted = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    // Sizes scan runs in the background — never blocks first paint.
-    if (!_sizesStarted) {
-      _sizesStarted = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        context.read<GalleryProvider>().ensureSizes();
-      });
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final gallery = context.watch<GalleryProvider>();
@@ -531,16 +517,6 @@ class _HeaderBar extends StatelessWidget {
                     style: TextStyle(
                       color: scheme.onSurfaceVariant,
                       fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    gallery.sizesComplete
-                        ? '${GalleryProvider.formatBytes(gallery.totalKnownBytes)} on this device'
-                        : 'Scanning sizes… ${GalleryProvider.formatBytes(gallery.totalKnownBytes)} so far',
-                    style: TextStyle(
-                      color: scheme.onSurfaceVariant,
-                      fontSize: 13,
                     ),
                   ),
                   if (gallery.loadingMore) ...[

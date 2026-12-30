@@ -129,7 +129,7 @@ class _MainShellState extends State<MainShell> {
       const PhotosScreen(),
       AlbumsScreen(onGoToPhotos: _goToPhotos),
       const SearchScreen(),
-      const ProfileScreen(),
+      ProfileScreen(active: _index == 3),
     ];
 
     return Scaffold(

@@ -11,6 +11,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.provider.MediaStore
+import io.flutter.plugin.common.StandardMethodCodec
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -81,12 +83,37 @@ class MainActivity : FlutterActivity() {
         cacheDir.listFiles()?.filter { it.name.startsWith("moss-preview-") }?.forEach { it.delete() }
         MossTools(this, flutterEngine)
         registerVoice(flutterEngine)
-        // Moss is fully offline: this channel only reads local disk stats.
+        // Query and encode the result on a serial background task queue.
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
         MethodChannel(
-            flutterEngine.dartExecutor.binaryMessenger,
-            "moss.storage",
+            messenger, "moss.storage", StandardMethodCodec.INSTANCE,
+            messenger.makeBackgroundTaskQueue()
         ).setMethodCallHandler { call, result ->
-            if (call.method == "getFreeSpace") {
+            if (call.method == "getMediaSizes") {
+                try {
+                    val sizes = HashMap<String, Long>()
+                    val cursor = contentResolver.query(
+                        MediaStore.Files.getContentUri("external"),
+                        arrayOf(android.provider.BaseColumns._ID, MediaStore.MediaColumns.SIZE),
+                        "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?,?)",
+                        arrayOf(
+                            MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
+                            MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()
+                        ), null
+                    ) ?: error("MediaStore unavailable")
+                    cursor.use {
+                        while (it.moveToNext()) {
+                            if (!it.isNull(1)) {
+                                val bytes = it.getLong(1)
+                                if (bytes >= 0) sizes[it.getString(0)] = bytes
+                            }
+                        }
+                    }
+                    result.success(sizes)
+                } catch (_: Exception) {
+                    result.error("UNAVAILABLE", "Could not read media sizes", null)
+                }
+            } else if (call.method == "getFreeSpace") {
                 try {
                     val stat = StatFs(Environment.getExternalStorageDirectory().path)
                     result.success(stat.availableBytes)

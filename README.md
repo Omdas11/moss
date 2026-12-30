@@ -1,4 +1,6 @@
-# Moss 2.0.0 · Android
+# Moss 2.1.0 · Android
+
+Phase 1 removes the automatic per-file size scan. Storage, size filters, sorting and duplicate checks share a background MediaStore snapshot. See [performance checks](PERF.md) and [release notes](RELEASE.md). Install over 2.0.0 without uninstalling.
 
 Use disposable copies until Android migration, recovery and interrupted writes have passed device testing. Keep 1.x installed until you have recovered and verified all private media there. Version 2 cannot access the old private sandbox. Uninstalling clears private files and device keys.
 
