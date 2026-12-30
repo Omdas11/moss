@@ -71,8 +71,9 @@ Future<void> tools(BuildContext context) async {
     if (action == 'Voice note') {
       const voice = MethodChannel('moss.voice');
       if (await voice.invokeMethod<bool>('permission') != true ||
-          !context.mounted)
+          !context.mounted) {
         return;
+      }
       final id = DateTime.now().microsecondsSinceEpoch.toString();
       var save = false;
       try {
@@ -487,7 +488,7 @@ class Notebooks extends StatelessWidget {
                           'play',
                           e.key.split(' · ').last,
                         );
-                        if (context.mounted)
+                        if (context.mounted) {
                           await showDialog<void>(
                             context: context,
                             builder: (c) => AlertDialog(
@@ -500,6 +501,7 @@ class Notebooks extends StatelessWidget {
                               ],
                             ),
                           );
+                        }
                         await voice.invokeMethod('stop');
                       }),
                     )
