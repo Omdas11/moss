@@ -23,6 +23,7 @@ class _AppGateState extends State<AppGate> with WidgetsBindingObserver {
   bool unlocked = false;
   bool _androidUnlocked = false;
   bool _prompting = false;
+  bool _autoPrompted = false;
   DateTime? _awaySince;
   String? error;
 
@@ -59,7 +60,10 @@ class _AppGateState extends State<AppGate> with WidgetsBindingObserver {
         // or share sheet returning; longer absences are real exits.
         externalFlow: away <= const Duration(seconds: 15),
       )) {
-        setState(() => _androidUnlocked = false);
+        setState(() {
+          _androidUnlocked = false;
+          _autoPrompted = false;
+        });
       }
     }
   }
@@ -81,8 +85,9 @@ class _AppGateState extends State<AppGate> with WidgetsBindingObserver {
     final pinLocked = state.$2 && !unlocked;
     final androidLocked = state.$4 && !_androidUnlocked;
     if (!pinLocked && !androidLocked) return widget.child;
-    if (androidLocked && !pinLocked) {
-      // Prompt once when the gate appears; button retries.
+    if (androidLocked && !pinLocked && !_autoPrompted) {
+      // Prompt once per lock episode; the button retries after cancel.
+      _autoPrompted = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _promptAndroidUnlock();
       });

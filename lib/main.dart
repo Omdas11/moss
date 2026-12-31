@@ -133,7 +133,13 @@ class MossApp extends StatelessWidget {
             title: 'Moss',
             debugShowCheckedModeBanner: false,
             theme: themeProvider.resolve(brightness),
-            builder: (_, child) => AppGate(child!),
+            builder: (_, child) => Stack(
+              fit: StackFit.expand,
+              children: [
+                const Positioned.fill(child: MossBackdrop()),
+                AppGate(child!),
+              ],
+            ),
             home: const MainShell(),
           );
         },

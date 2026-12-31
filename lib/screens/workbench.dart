@@ -88,7 +88,7 @@ Future<void> runSelectionTool(
     // whole selection at once (2.4.1).
     await showJobOptionsSheet(
       context,
-      type: MossJobType.index,
+      type: MossJobType.photoIndex,
       runBatch: (batchSize) => g.indexPhotos(
         batchSize: batchSize,
         onlyIds: photos.map((a) => a.id).toList(),

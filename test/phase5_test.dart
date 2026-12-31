@@ -1,5 +1,11 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:moss/providers/theme_provider.dart';
 import 'package:moss/services/jobs.dart';
+import 'package:moss/theme.dart';
+import 'package:moss/widgets.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('batch planner', () {
@@ -33,11 +39,11 @@ void main() {
       expect(back.progress, closeTo(100 / 640, 0.001));
     });
     test('done or wrong-type state is not resumable', () {
-      final done = JobState(type: MossJobType.index, done: true, cursor: 5);
+      final done = JobState(type: MossJobType.photoIndex, done: true, cursor: 5);
       expect(done.resumable, isFalse);
       expect(JobState.decode(MossJobType.duplicates, done.encode()), isNull);
-      expect(JobState.decode(MossJobType.index, 'not json'), isNull);
-      expect(JobState.decode(MossJobType.index, null), isNull);
+      expect(JobState.decode(MossJobType.photoIndex, 'not json'), isNull);
+      expect(JobState.decode(MossJobType.photoIndex, null), isNull);
     });
     test('next scheduled run rolls to tomorrow after the time', () {
       final now = DateTime(2026, 12, 31, 16, 0);
@@ -191,6 +197,54 @@ void main() {
         notificationAllowed(toggleOn: true, permissionGranted: false),
         isFalse,
       );
+    });
+  });
+
+  group('moss background artwork', () {
+    test('asset mapping per theme id, unknown falls back to emerald', () {
+      expect(mossBackgroundAsset('emerald'),
+          'assets/backgrounds/moss-bg-emerald.webp');
+      expect(mossBackgroundAsset('stone'),
+          'assets/backgrounds/moss-bg-stone.webp');
+      expect(mossBackgroundAsset('ocean'),
+          'assets/backgrounds/moss-bg-ocean.webp');
+      expect(mossBackgroundAsset('dusk'),
+          'assets/backgrounds/moss-bg-dusk.webp');
+      expect(mossBackgroundAsset('sand'),
+          'assets/backgrounds/moss-bg-sand.webp');
+      expect(mossBackgroundAsset('forest'),
+          'assets/backgrounds/moss-bg-emerald.webp');
+    });
+
+    test('toggle defaults on and persists', () async {
+      SharedPreferences.setMockInitialValues({});
+      final tp = ThemeProvider();
+      await tp.load();
+      expect(tp.mossBackground, isTrue);
+      await tp.setMossBackground(false);
+      final tp2 = ThemeProvider();
+      await tp2.load();
+      expect(tp2.mossBackground, isFalse);
+    });
+
+    testWidgets('backdrop shows artwork when on, plain when off',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final tp = ThemeProvider();
+      await tp.load();
+      Widget app() => ChangeNotifierProvider.value(
+            value: tp,
+            child: const MaterialApp(home: MossBackdrop()),
+          );
+      await tester.pumpWidget(app());
+      expect(find.byType(Image), findsOneWidget);
+      await tp.setMossBackground(false);
+      await tester.pump();
+      expect(find.byType(Image), findsNothing);
+    });
+
+    test('viewer background stays pure black (no artwork)', () {
+      expect(MossStyle.viewerBackground, Colors.black);
     });
   });
 }

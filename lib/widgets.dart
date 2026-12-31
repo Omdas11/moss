@@ -13,6 +13,7 @@ import 'package:provider/provider.dart';
 
 import 'providers/gallery_provider.dart';
 import 'providers/theme_provider.dart';
+import 'theme.dart';
 
 /// Shared page transition for the whole app: fade + slight slide,
 /// 280ms, easeOutCubic. Use [pushMoss] for EVERY Navigator.push.
@@ -1029,71 +1030,60 @@ class _CirclePainter extends CustomPainter {
       old.radius != radius || old.color != color;
 }
 
-/// Static moss backdrop behind the Photos grid: soft gradient plus
-/// low mounds along the bottom. Painted once (RepaintBoundary, no
-/// timers), subtle in light, dark and pure-black themes.
+/// Per-theme moss artwork behind ALL screens (2.4.1), installed once in
+/// MaterialApp.builder. Static image, cacheWidth capped, RepaintBoundary;
+/// a mode-aware scrim keeps text contrast: strong light overlay in light
+/// mode, dark scrim in dark mode, near-off under Pure black. The viewer
+/// paints its own opaque black scaffold over this, so no artwork shows
+/// there. Toggle: Settings > Appearance > Moss background.
 class MossBackdrop extends StatelessWidget {
   const MossBackdrop({super.key});
+
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return IgnorePointer(
-      child: RepaintBoundary(
-        child: CustomPaint(
-          painter: _MossBackdropPainter(scheme),
-          child: const SizedBox.expand(),
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final tp = context.watch<ThemeProvider>();
+    final dark = theme.brightness == Brightness.dark;
+    final pureBlack = dark && tp.pureBlack;
+    if (!tp.mossBackground) {
+      return ColoredBox(color: scheme.surface);
+    }
+    final scrim = pureBlack
+        ? Colors.black.withValues(alpha: .93)
+        : dark
+        ? scheme.surface.withValues(alpha: .74)
+        : scheme.surface.withValues(alpha: .84);
+    return RepaintBoundary(
+      child: IgnorePointer(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ColoredBox(color: scheme.surface),
+            Image.asset(
+              mossBackgroundAsset(tp.themeId),
+              fit: BoxFit.cover,
+              cacheWidth: 720,
+              filterQuality: FilterQuality.low,
+              gaplessPlayback: true,
+            ),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    scrim,
+                    scrim.withValues(alpha: (scrim.a - .08).clamp(0.0, 1.0)),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
-}
-
-class _MossBackdropPainter extends CustomPainter {
-  const _MossBackdropPainter(this.scheme);
-  final ColorScheme scheme;
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    canvas.drawRect(
-      rect,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            scheme.surface,
-            Color.alphaBlend(
-              scheme.primary.withValues(alpha: .10),
-              scheme.surface,
-            ),
-          ],
-        ).createShader(rect),
-    );
-    final mound = Paint()
-      ..color = scheme.primary.withValues(
-        alpha: scheme.brightness == Brightness.dark ? .10 : .14,
-      );
-    for (final (cx, w, h) in [
-      (.18, .75, .16),
-      (.55, .85, .22),
-      (.92, .70, .13),
-    ]) {
-      canvas.drawArc(
-        Rect.fromCenter(
-          center: Offset(size.width * cx, size.height),
-          width: size.width * w,
-          height: size.height * h * 2,
-        ),
-        math.pi,
-        math.pi,
-        true,
-        mound,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_MossBackdropPainter old) => old.scheme != scheme;
 }
 
 /// Batch/schedule options for the duplicate scan and index jobs:

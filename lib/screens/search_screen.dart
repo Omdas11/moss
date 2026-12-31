@@ -200,7 +200,7 @@ class _SearchScreenState extends State<SearchScreen> {
                     TextButton(
                       onPressed: () => showJobOptionsSheet(
                         context,
-                        type: MossJobType.index,
+                        type: MossJobType.photoIndex,
                         runBatch: (batchSize) =>
                             gallery.indexPhotos(batchSize: batchSize),
                       ),
@@ -220,7 +220,7 @@ class _SearchScreenState extends State<SearchScreen> {
               trailing: TextButton(
                 onPressed: () => showJobOptionsSheet(
                   context,
-                  type: MossJobType.index,
+                  type: MossJobType.photoIndex,
                   runBatch: (batchSize) =>
                       gallery.indexPhotos(batchSize: batchSize),
                 ),

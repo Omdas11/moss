@@ -7,12 +7,18 @@ import 'package:flutter/services.dart';
 /// grouping, memories matching, app-lock timeout, notification gate).
 /// Everything here is unit-testable without a device.
 
-enum MossJobType { duplicates, index }
+enum MossJobType { duplicates, photoIndex }
 
 extension MossJobTypeLabel on MossJobType {
   String get label => switch (this) {
     MossJobType.duplicates => 'Duplicate scan',
-    MossJobType.index => 'Index text and objects',
+    MossJobType.photoIndex => 'Index text and objects',
+  };
+
+  /// Stable wire/persistence name (native worker expects 'index').
+  String get wireName => switch (this) {
+    MossJobType.duplicates => 'duplicates',
+    MossJobType.photoIndex => 'index',
   };
 }
 
@@ -84,7 +90,7 @@ class JobState {
       total <= 0 ? 0 : (cursor / total).clamp(0.0, 1.0).toDouble();
 
   String encode() => jsonEncode({
-    'type': type.name,
+    'type': type.wireName,
     'batchSize': batchSize,
     'cursor': cursor,
     'total': total,
@@ -100,7 +106,7 @@ class JobState {
     if (raw == null || raw.isEmpty) return null;
     try {
       final j = jsonDecode(raw) as Map<String, dynamic>;
-      if (j['type'] != type.name) return null;
+      if (j['type'] != type.wireName) return null;
       return JobState(
         type: type,
         batchSize: j['batchSize'] as int? ?? 250,
@@ -144,7 +150,7 @@ class MossJobScheduler {
   }) async {
     try {
       return await _channel.invokeMethod<bool>('schedule', {
-            'type': type.name,
+            'type': type.wireName,
             'atMillis': at.millisecondsSinceEpoch,
             'batchSize': batchSize,
             'chargingOnly': chargingOnly,
@@ -159,7 +165,7 @@ class MossJobScheduler {
 
   static Future<void> cancel(MossJobType type) async {
     try {
-      await _channel.invokeMethod('cancel', {'type': type.name});
+      await _channel.invokeMethod('cancel', {'type': type.wireName});
     } catch (_) {}
   }
 

@@ -89,6 +89,15 @@ class ProfileScreen extends StatelessWidget {
             value: themeProvider.pureBlack,
             onChanged: themeProvider.setPureBlack,
           ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Moss background'),
+            subtitle: const Text(
+              'Theme artwork behind all screens (never in the viewer)',
+            ),
+            value: themeProvider.mossBackground,
+            onChanged: themeProvider.setMossBackground,
+          ),
           heading('Library'),
           Card(
             child: Column(

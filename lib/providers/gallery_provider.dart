@@ -420,14 +420,14 @@ class GalleryProvider extends ChangeNotifier {
   Future<void> _saveJob(JobState job) async {
     job.updatedAt = DateTime.now().millisecondsSinceEpoch;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('moss_job_${job.type.name}', job.encode());
+    await prefs.setString('moss_job_${job.type.wireName}', job.encode());
   }
 
   Future<void> _clearJob(MossJobType type) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('moss_job_${type.name}');
+    await prefs.remove('moss_job_${type.wireName}');
     if (type == MossJobType.duplicates) duplicateJob = null;
-    if (type == MossJobType.index) indexJob = null;
+    if (type == MossJobType.photoIndex) indexJob = null;
   }
 
   // ----- free disk space (via platform channel; null = unavailable) -----
@@ -1118,7 +1118,7 @@ class GalleryProvider extends ChangeNotifier {
       prefs.getString('moss_job_duplicates'),
     );
     indexJob = JobState.decode(
-      MossJobType.index,
+      MossJobType.photoIndex,
       prefs.getString('moss_job_index'),
     );
     if (duplicateJob?.resumable ?? false) {
@@ -1618,7 +1618,7 @@ class GalleryProvider extends ChangeNotifier {
           job.done ||
           (onlyIds != null && job.queueIds.join(',') != onlyIds.join(','))) {
         job = JobState(
-          type: MossJobType.index,
+          type: MossJobType.photoIndex,
           queueIds: onlyIds ?? queue,
         );
         indexJob = job;
@@ -1664,7 +1664,7 @@ class GalleryProvider extends ChangeNotifier {
         indexStatus =
             'Indexing stopped at ${job.cursor} of ${ids.length}. '
             'Indexed photos stay searchable.';
-        await _clearJob(MossJobType.index);
+        await _clearJob(MossJobType.photoIndex);
       } else if (_indexPaused) {
         indexStatus =
             'Indexing paused at ${job.cursor} of ${ids.length}. '
@@ -1675,7 +1675,7 @@ class GalleryProvider extends ChangeNotifier {
             'Run the next batch to continue.';
       } else {
         indexStatus = 'Indexing finished (${ids.length} photos).';
-        await _clearJob(MossJobType.index);
+        await _clearJob(MossJobType.photoIndex);
         unawaited(
           MossNotifications().showJobComplete(
             'Indexing finished',

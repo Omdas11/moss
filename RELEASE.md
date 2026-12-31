@@ -33,8 +33,13 @@ encryption and storage formats are unchanged.
   nearby days ("Around this day") only when there is no exact-date
   memory. It respects the home-folder filter.
 - Floating semi-transparent navigation dock with content scrolling
-  behind it, and a subtle static moss backdrop behind the Photos grid
-  (no animation, no extra repaints).
+  behind it.
+- Per-theme moss artwork background behind ALL screens (Emerald, Stone,
+  Ocean, Dusk, Sand; original generated variations, 720px WebP, about
+  230 KB total for all five). Mode-aware scrim keeps text readable;
+  near-off under Pure black; never in the viewer (always pure black).
+  Settings > Appearance > Moss background turns it off. Static image,
+  no animation or repaint timers.
 - Failed video thumbnails now show a placeholder without retry storms
   or diagnostics-log spam, repeated log lines are collapsed, and
   overlapping library refreshes are coalesced into one load.

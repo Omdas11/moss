@@ -52,6 +52,19 @@ class GridThumbnail extends ImageProvider<GridThumbnail> {
   ) {
     final token = PMCancelToken();
     bool detached = false, done = false;
+    void _noteFailure() {
+      if (!_failed.add(asset.id)) return;
+      _failureCount++;
+      // Summarise: first failure in full, then only powers of ten.
+      if (_failureCount == 1 || _failureCount % 25 == 0) {
+        MossLog().log(
+          'thumbnail',
+          '$_failureCount thumbnail(s) could not be read '
+          '(placeholder shown, no retry this session)',
+        );
+      }
+    }
+
     Future<ui.Codec> placeholder() async =>
         decode(await ui.ImmutableBuffer.fromUint8List(
           Uint8List.fromList(_placeholderPng),
@@ -80,19 +93,6 @@ class GridThumbnail extends ImageProvider<GridThumbnail> {
         return placeholder();
       } finally {
         done = true;
-      }
-    }
-
-    void _noteFailure() {
-      if (!_failed.add(asset.id)) return;
-      _failureCount++;
-      // Summarise: first failure in full, then only powers of ten.
-      if (_failureCount == 1 || _failureCount % 25 == 0) {
-        MossLog().log(
-          'thumbnail',
-          '$_failureCount thumbnail(s) could not be read '
-          '(placeholder shown, no retry this session)',
-        );
       }
     }
 

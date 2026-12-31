@@ -360,10 +360,7 @@ class _PhotosScreenState extends State<PhotosScreen> {
         ),
       );
     }
-    return Stack(
-      children: [
-        const Positioned.fill(child: MossBackdrop()),
-        SafeArea(
+    return SafeArea(
           bottom: false,
           child: Column(
         children: [
@@ -465,7 +462,6 @@ class _PhotosScreenState extends State<PhotosScreen> {
           ],
           ),
         ),
-      ],
     );
   }
 

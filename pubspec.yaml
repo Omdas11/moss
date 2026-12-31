@@ -78,6 +78,7 @@ flutter:
     - assets/fonts/OFL.txt
     - assets/logo.png
     - assets/land.geojson
+    - assets/backgrounds/
 
 flutter_launcher_icons:
   android: true
