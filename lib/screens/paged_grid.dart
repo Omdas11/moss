@@ -68,32 +68,52 @@ class PagedGrid extends StatelessWidget {
   Widget build(BuildContext context) {
     final m = metrics, source = m.source, width = m.lanes;
     final layout = source.rows(width);
+    Widget rowAt(BuildContext context, int i) {
+      final row = layout[i];
+      if (row.day != null) return _Heading(source, row.day!, row.start);
+      return Padding(
+        padding: EdgeInsets.only(bottom: m.list ? 0 : MossStyle.gap),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (int j = 0; j < width; j++) ...[
+              if (j > 0) const SizedBox(width: MossStyle.gap),
+              Expanded(
+                child: j >= row.count
+                    ? const SizedBox.shrink()
+                    : _Cell(source, row.start + j, m.list),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
+    // Large imports and non-date sorts have uniform rows. Let Flutter
+    // jump directly to an index instead of summing individual extents.
+    if (m.days.length <= 1) {
+      final skip = m.days.length;
+      return SliverMainAxisGroup(
+        slivers: [
+          if (skip == 1)
+            SliverToBoxAdapter(
+              child: SizedBox(height: m.heading, child: rowAt(context, 0)),
+            ),
+          SliverFixedExtentList.builder(
+            itemExtent: m.tile,
+            itemCount: layout.length - skip,
+            itemBuilder: (ctx, i) => rowAt(ctx, i + skip),
+          ),
+        ],
+      );
+    }
     return SliverVariedExtentList(
       itemExtentBuilder: (i, _) => i >= layout.length
           ? null
           : layout[i].day != null
           ? m.heading
           : m.tile,
-      delegate: _Rows(layout.length, m.extent, (context, i) {
-        final row = layout[i];
-        if (row.day != null) return _Heading(source, row.day!, row.start);
-        return Padding(
-          padding: EdgeInsets.only(bottom: m.list ? 0 : MossStyle.gap),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (int j = 0; j < width; j++) ...[
-                if (j > 0) const SizedBox(width: MossStyle.gap),
-                Expanded(
-                  child: j >= row.count
-                      ? const SizedBox.shrink()
-                      : _Cell(source, row.start + j, m.list),
-                ),
-              ],
-            ],
-          ),
-        );
-      }),
+      delegate: _Rows(layout.length, m.extent, rowAt),
     );
   }
 }
@@ -215,7 +235,9 @@ class _GridOverlayState extends State<GridOverlay> {
                     left: 0,
                     right: 0,
                     height: m.heading,
-                    child: _Heading(m.source, day.date, day.first),
+                    child: RepaintBoundary(
+                      child: _Heading(m.source, day.date, day.first),
+                    ),
                   ),
                 if (max > box.maxHeight && (scroll.offset > 25 || dragging))
                   Positioned(
@@ -264,7 +286,7 @@ class _GridOverlayState extends State<GridOverlay> {
                                 alignment: Alignment.centerRight,
                                 child: Material(
                                   color: c.primary,
-                                  elevation: 2,
+                                  elevation: 0,
                                   borderRadius: const BorderRadius.horizontal(
                                     left: Radius.circular(16),
                                   ),
@@ -302,23 +324,27 @@ class _Cell extends StatelessWidget {
   final int index;
   final bool list;
   @override
-  Widget build(BuildContext context) => FutureBuilder<List<AssetEntity>>(
-    future: source.page(index),
-    builder: (context, snapshot) {
-      if (snapshot.hasError)
-        return IconButton(
-          onPressed: context.read<GalleryProvider>().refresh,
-          icon: const Icon(Icons.refresh),
-          tooltip: 'Refresh photos',
-        );
-      if (snapshot.connectionState != ConnectionState.done ||
-          snapshot.data == null ||
-          snapshot.data!.isEmpty)
-        return const SkeletonTile();
-      final a = snapshot.data![index % pageLength];
-      return _Photo(a, index, source, list);
-    },
-  );
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<AssetEntity>>(
+      future: source.page(index),
+      builder: (context, snapshot) {
+        final hit = source.cached(index);
+        if (hit != null) return _Photo(hit, index, source, list);
+        if (snapshot.hasError)
+          return IconButton(
+            onPressed: context.read<GalleryProvider>().refresh,
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Refresh photos',
+          );
+        if (snapshot.connectionState != ConnectionState.done ||
+            snapshot.data == null ||
+            snapshot.data!.isEmpty)
+          return const SkeletonTile();
+        final a = snapshot.data![index % pageLength];
+        return _Photo(a, index, source, list);
+      },
+    );
+  }
 }
 
 class _Photo extends StatelessWidget {
@@ -387,15 +413,12 @@ class _Photo extends StatelessWidget {
         },
         child: Hero(
           tag: 'moss-grid-${asset.id}',
-          child: Material(
-            type: MaterialType.transparency,
-            child: AssetThumb(
-              asset: asset,
-              size: 100,
-              selected: state.$1,
-              isFavourite: state.$2,
-              onTap: open,
-            ),
+          child: AssetThumb(
+            asset: asset,
+            size: 100,
+            selected: state.$1,
+            isFavourite: state.$2,
+            onTap: open,
           ),
         ),
       ),
