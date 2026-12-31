@@ -6,8 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// Moss version shown in Profile and written into the log.
-const kMossVersion = '1.1.1';
-const kMossBuild = 3;
+const kMossVersion = '2.4.0';
+const kMossBuild = 8;
 
 /// One diagnostic log entry.
 class LogEntry {
@@ -19,18 +19,18 @@ class LogEntry {
   });
 
   factory LogEntry.fromJson(Map<String, dynamic> j) => LogEntry(
-        timestamp: DateTime.fromMillisecondsSinceEpoch(j['ts'] as int),
-        level: j['level'] as String? ?? 'info',
-        tag: j['tag'] as String? ?? '',
-        message: j['message'] as String? ?? '',
-      );
+    timestamp: DateTime.fromMillisecondsSinceEpoch(j['ts'] as int),
+    level: j['level'] as String? ?? 'info',
+    tag: j['tag'] as String? ?? '',
+    message: j['message'] as String? ?? '',
+  );
 
   Map<String, dynamic> toJson() => {
-        'ts': timestamp.millisecondsSinceEpoch,
-        'level': level,
-        'tag': tag,
-        'message': message,
-      };
+    'ts': timestamp.millisecondsSinceEpoch,
+    'level': level,
+    'tag': tag,
+    'message': message,
+  };
 
   /// One line, e.g. `2026-11-10 22:15:03 [library] First page loaded…`.
   String get line =>
@@ -102,9 +102,7 @@ class MossLog {
           ? 0
           : saved.last.timestamp.millisecondsSinceEpoch;
       final fresh = _entries
-          .where(
-            (e) => e.timestamp.millisecondsSinceEpoch > lastSavedMs,
-          )
+          .where((e) => e.timestamp.millisecondsSinceEpoch > lastSavedMs)
           .toList();
       _entries
         ..clear()

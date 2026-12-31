@@ -1,4 +1,6 @@
-import 'dart:io';
+import 'preview.dart';
+import 'private_tools.dart';
+import '../services/vault.dart';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -15,13 +17,33 @@ class LockedScreen extends StatefulWidget {
   State<LockedScreen> createState() => _LockedScreenState();
 }
 
-class _LockedScreenState extends State<LockedScreen> {
+class _LockedScreenState extends State<LockedScreen>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    Vault.shield(true);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _pinController.clear();
+      setState(() => _unlocked = false);
+    }
+  }
+
+  String? album;
   bool _unlocked = false;
   final _pinController = TextEditingController();
   String? _error;
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    Vault.shield(false);
     _pinController.dispose();
     super.dispose();
   }
@@ -30,8 +52,34 @@ class _LockedScreenState extends State<LockedScreen> {
   Widget build(BuildContext context) {
     final gallery = context.watch<GalleryProvider>();
     return Scaffold(
-      appBar: AppBar(title: const Text('Locked folder')),
-      body: !gallery.hasPin
+      appBar: AppBar(
+        title: const Text('Locked folder'),
+        actions: [
+          if (gallery.hasPin && !_unlocked && gallery.deviceUnlock)
+            IconButton(
+              icon: const Icon(Icons.fingerprint),
+              onPressed: () async {
+                if (await Vault.authenticate() && mounted) {
+                  setState(() => _unlocked = true);
+                }
+              },
+            ),
+        ],
+      ),
+      body: Column(
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Locked items are hidden from the gallery behind your PIN. '
+                'Unlocking moves them back.',
+              ),
+            ),
+          ),
+          Expanded(
+            child: !gallery.hasPin
           ? _SetPinView(
               onSet: (pin) async {
                 await gallery.setPin(pin);
@@ -39,90 +87,146 @@ class _LockedScreenState extends State<LockedScreen> {
               },
             )
           : !_unlocked
-              ? _EnterPinView(
-                  error: _error,
-                  onSubmit: (pin) {
-                    if (gallery.verifyPin(pin)) {
-                      setState(() {
-                        _unlocked = true;
-                        _error = null;
-                      });
-                    } else {
-                      setState(() => _error = 'Wrong PIN. Try again.');
+          ? _EnterPinView(
+              error: _error,
+              onSubmit: (pin) {
+                if (gallery.verifyPin(pin)) {
+                  setState(() {
+                    _unlocked = true;
+                    _error = null;
+                  });
+                } else {
+                  setState(() => _error = 'Wrong PIN. Try again.');
+                }
+              },
+            )
+          : ListView(
+              padding: const EdgeInsets.all(12),
+              children: [
+                const PrivateTools(),
+                SwitchListTile(
+                  title: const Text("Lock all of Moss"),
+                  value: gallery.appLock,
+                  onChanged: gallery.setAppLock,
+                ),
+                SwitchListTile(
+                  title: const Text('Allow device unlock'),
+                  subtitle: const Text(
+                    'Biometrics or device credential on Android 10+',
+                  ),
+                  value: gallery.deviceUnlock,
+                  onChanged: (v) async {
+                    if (!v || await Vault.authenticate()) {
+                      await gallery.setDeviceUnlock(v);
                     }
                   },
-                )
-              : gallery.locked.isEmpty
-                  ? const Center(
-                      child: Text(
-                        'Locked folder is empty.\n'
-                        'Long-press a photo and choose "Move to locked folder".',
-                        textAlign: TextAlign.center,
-                      ),
-                    )
-                  : ListView(
-                      padding: const EdgeInsets.all(12),
-                      children: [
-                        const Text(
-                          'These photos are hidden from the gallery. '
-                          'Unlocking moves them back.',
-                        ),
-                        const SizedBox(height: 12),
-                        for (final item in gallery.locked)
-                          Card(
-                            child: ListTile(
-                              leading: ClipRRect(
-                                borderRadius: BorderRadius.circular(8),
-                                child: Image.file(
-                                  File(item.filePath),
-                                  width: 48,
-                                  height: 48,
-                                  fit: BoxFit.cover,
-                                  errorBuilder:
-                                      (context, error, stackTrace) =>
-                                          const Icon(Icons.broken_image),
-                                ),
-                              ),
-                              title: Text(item.title),
-                              subtitle: Text(
-                                GalleryProvider.formatBytes(item.size),
-                              ),
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  IconButton(
-                                    icon: const Icon(Icons.lock_open),
-                                    tooltip: 'Move back to gallery',
-                                    onPressed: () async {
-                                      final ok = await gallery
-                                          .unlockAsset(item);
-                                      if (context.mounted) {
-                                        ScaffoldMessenger.of(context)
-                                            .showSnackBar(
-                                          SnackBar(
-                                            content: Text(
-                                              ok
-                                                  ? 'Moved back to gallery.'
-                                                  : 'Could not unlock.',
-                                            ),
-                                          ),
-                                        );
-                                      }
-                                    },
-                                  ),
-                                  IconButton(
-                                    icon:
-                                        const Icon(Icons.delete_forever),
-                                    tooltip: 'Delete forever',
-                                    onPressed: () => gallery
-                                        .deleteLockedItemPermanently(item),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                      ],
+                ),
+                const Text(
+                  'Keep a separate backup before uninstalling. You need the archive passphrase to restore.',
+                ),
+                const Text(
+                  'These photos are hidden from the gallery. '
+                  'Unlocking moves them back.',
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('All'),
+                      selected: album == null,
+                      onSelected: (_) => setState(() => album = null),
                     ),
+                    for (final name
+                        in gallery.locked
+                            .map((e) => e.album)
+                            .where((e) => e.isNotEmpty)
+                            .toSet())
+                      ChoiceChip(
+                        label: Text(name),
+                        selected: album == name,
+                        onSelected: (_) => setState(() => album = name),
+                      ),
+                  ],
+                ),
+                const Text('Hold an item to assign a private album.'),
+                for (final item in gallery.locked.where(
+                  (e) => album == null || e.album == album,
+                ))
+                  Card(
+                    child: ListTile(
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => VaultPreview(item)),
+                      ),
+                      onLongPress: () async {
+                        final name = await input(
+                          context,
+                          'Private album · blank to remove',
+                        );
+                        if (name != null && _unlocked && mounted) {
+                          await gallery.privateAlbum(item, name);
+                          if (mounted) setState(() => album = null);
+                        }
+                      },
+                      leading: Icon(item.isVideo ? Icons.movie : Icons.image),
+                      title: Text(item.title),
+                      subtitle: Text(GalleryProvider.formatBytes(item.size)),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.lock_open),
+                            tooltip: 'Move back to gallery',
+                            onPressed: () async {
+                              final ok = await gallery.unlockAsset(item);
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      ok
+                                          ? 'Moved back to gallery.'
+                                          : 'Could not unlock.',
+                                    ),
+                                  ),
+                                );
+                              }
+                            },
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.delete_forever),
+                            tooltip: 'Delete forever',
+                            onPressed: () async {
+                              final ok = await showDialog<bool>(
+                                context: context,
+                                builder: (c) => AlertDialog(
+                                  title: const Text('Delete forever?'),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () => Navigator.pop(c),
+                                      child: const Text('Cancel'),
+                                    ),
+                                    TextButton(
+                                      onPressed: () => Navigator.pop(c, true),
+                                      child: const Text('Delete'),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              if (ok == true && _unlocked) {
+                                await gallery.deleteLockedItemPermanently(item);
+                              }
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -1,3 +1,5 @@
+import 'screens/app_gate.dart';
+
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -8,10 +10,16 @@ import 'providers/theme_provider.dart';
 import 'screens/albums_screen.dart';
 import 'screens/photos_screen.dart';
 import 'screens/profile_screen.dart';
+import 'widgets.dart';
 import 'screens/search_screen.dart';
+import 'screens/tools_screen.dart';
 import 'services/diagnostics.dart';
+import 'services/thumbnail.dart';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  // ~2.35 MiB per measured viewport, allowing several screens and zoom.
+  imageCache.maximumSizeBytes = 48 * 1024 * 1024;
   // A widget that throws during build renders as a blank grey screen in
   // release mode (v1.1.0 Photos tab). Never let that happen silently
   // again: log every widget/provider error, and replace the failed
@@ -91,7 +99,32 @@ class MossApp extends StatelessWidget {
     return MultiProvider(
       providers: [
         ChangeNotifierProvider(create: (_) => ThemeProvider()..load()),
-        ChangeNotifierProvider(create: (_) => GalleryProvider()..init()),
+        ChangeNotifierProvider(
+          create: (_) {
+            final gallery = GalleryProvider();
+            // Overlap one visible row with building the native day index.
+            gallery.warmFirstRow = (assets) {
+              if (!context.mounted || gallery.photosView == MossView.list)
+                return;
+              final compact = gallery.photosView == MossView.compact;
+              final columns = compact ? 5 : gallery.columns;
+              const gap = 2.0;
+              final view = View.of(context);
+              final tile =
+                  (view.physicalSize.width -
+                      (gap * (columns - 1)) * view.devicePixelRatio) /
+                  columns;
+              for (final asset in assets.take(columns)) {
+                precacheImage(
+                  GridThumbnail(asset, thumbnailBucket(tile)),
+                  context,
+                  onError: (_, _) {},
+                );
+              }
+            };
+            return gallery..init();
+          },
+        ),
       ],
       child: Consumer<ThemeProvider>(
         builder: (context, themeProvider, _) {
@@ -100,6 +133,7 @@ class MossApp extends StatelessWidget {
             title: 'Moss',
             debugShowCheckedModeBanner: false,
             theme: themeProvider.resolve(brightness),
+            builder: (_, child) => AppGate(child!),
             home: const MainShell(),
           );
         },
@@ -115,161 +149,170 @@ class MainShell extends StatefulWidget {
   State<MainShell> createState() => _MainShellState();
 }
 
-class _MainShellState extends State<MainShell> {
+class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed)
+      context.read<GalleryProvider>().scheduleRefresh();
+  }
+
+  void _select(int i) {
+    // Albums/Search use the catalog; Tools renders from cached counts
+    // only and must not trigger a full catalog load (Phase 3).
+    context.read<GalleryProvider>().needCatalog(i == 1 || i == 3);
+    setState(() => _index = i);
+  }
+
   int _index = 0;
 
-  void _goToPhotos() => setState(() => _index = 0);
+  void _goToPhotos() => _select(0);
 
   @override
   Widget build(BuildContext context) {
-    final screens = [
-      const PhotosScreen(),
-      AlbumsScreen(onGoToPhotos: _goToPhotos),
-      const SearchScreen(),
-      const ProfileScreen(),
-    ];
-
-    return Scaffold(
-      // No top AppBar here: each tab owns its header (Photos uses a
-      // SliverAppBar, the others a plain AppBar). The bottom nav is a
-      // floating pill dock — content scrolls underneath it.
-      body: Stack(
-        children: [
-          ValueListenableBuilder<int>(
-            valueListenable: MossErrorRecovery.tick,
-            builder: (_, tick, _) => IndexedStack(
-              // Changing the key remounts the tabs after a "Try again"
-              // on an error screen.
-              key: ValueKey<int>(tick),
-              index: _index,
-              children: screens,
-            ),
-          ),
-          Positioned(
-            left: 16,
-            right: 16,
-            bottom: 16,
-            child: SafeArea(
-              top: false,
-              child: _FloatingNav(
-                index: _index,
-                onSelect: (i) => setState(() => _index = i),
-              ),
-            ),
-          ),
-        ],
-      ),
+    final state = context.select<GalleryProvider, (bool, String?)>(
+      (g) => (g.timeline != null && !g.catalogReady, g.catalogError),
     );
-  }
-}
-
-/// Floating pill dock: a rounded container ~16px above the bottom, with a
-/// shadow, so page content scrolls underneath it. Selection animates.
-class _FloatingNav extends StatelessWidget {
-  const _FloatingNav({required this.index, required this.onSelect});
-
-  final int index;
-  final void Function(int) onSelect;
-
-  static const _items = [
-    (Icons.photo_library_outlined, Icons.photo_library, 'Photos'),
-    (Icons.folder_outlined, Icons.folder, 'Albums'),
-    (Icons.search_outlined, Icons.search, 'Search'),
-    (Icons.person_outlined, Icons.person, 'Profile'),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      elevation: 8,
-      shadowColor: Colors.black.withValues(alpha: 0.25),
-      color: scheme.surfaceContainerHigh,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(32),
+    final secondary = switch (_index) {
+      2 => const ToolsScreen(),
+      1 || 3 when state.$1 => _CatalogPlaceholder(
+        title: _index == 3 ? 'Search' : 'Albums',
+        error: state.$2,
+        onRetry: context.read<GalleryProvider>().loadCatalog,
       ),
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        child: Row(
-          children: [
-            for (var i = 0; i < _items.length; i++)
-              Expanded(
-                child: _NavItem(
-                  icon: _items[i].$1,
-                  selectedIcon: _items[i].$2,
-                  label: _items[i].$3,
-                  selected: index == i,
-                  onTap: () => onSelect(i),
-                ),
-              ),
-          ],
+      1 => AlbumsScreen(onGoToPhotos: _goToPhotos),
+      3 => const SearchScreen(),
+      _ => const SizedBox.shrink(),
+    };
+    final selecting = context.select<GalleryProvider, bool>(
+      (g) => g.selected.isNotEmpty,
+    );
+    return PopScope(
+      canPop: !selecting && _index == 0,
+      onPopInvokedWithResult: (popped, _) {
+        if (popped) return;
+        if (selecting) {
+          context.read<GalleryProvider>().clearSelection();
+        } else {
+          _select(0);
+        }
+      },
+      child: Scaffold(
+        body: ValueListenableBuilder<int>(
+          valueListenable: MossErrorRecovery.tick,
+          builder: (_, tick, _) => IndexedStack(
+            key: ValueKey(tick),
+            index: _index == 0 ? 0 : 1,
+            children: [
+              TickerMode(enabled: _index == 0, child: const PhotosScreen()),
+              secondary,
+            ],
+          ),
         ),
+        bottomNavigationBar: selecting
+            ? const SelectionActionBar()
+            : NavigationBar(
+                selectedIndex: _index,
+                onDestinationSelected: _select,
+                destinations: const [
+                  NavigationDestination(
+                    icon: Icon(Icons.photo_library_outlined),
+                    selectedIcon: Icon(Icons.photo_library_rounded),
+                    label: 'Photos',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.folder_outlined),
+                    selectedIcon: Icon(Icons.folder_rounded),
+                    label: 'Albums',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.handyman_outlined),
+                    selectedIcon: Icon(Icons.handyman_rounded),
+                    label: 'Tools',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.search_rounded),
+                    label: 'Search',
+                  ),
+                ],
+              ),
       ),
     );
   }
 }
 
-class _NavItem extends StatelessWidget {
-  const _NavItem({
-    required this.icon,
-    required this.selectedIcon,
-    required this.label,
-    required this.selected,
-    required this.onTap,
+/// Shown while the Albums/Search catalog loads: the tab title and layout
+/// appear at once with placeholder tiles, instead of a full-tab spinner
+/// (Phase 1). After the first load the catalog is cached, so switching
+/// tabs does not show this again unless the media changed.
+class _CatalogPlaceholder extends StatelessWidget {
+  const _CatalogPlaceholder({
+    required this.title,
+    required this.error,
+    required this.onRetry,
   });
 
-  final IconData icon;
-  final IconData selectedIcon;
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
+  final String title;
+  final String? error;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(24),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        decoration: BoxDecoration(
-          color: selected
-              ? scheme.secondaryContainer
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(24),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AnimatedScale(
-              scale: selected ? 1.12 : 1.0,
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-              child: Icon(
-                selected ? selectedIcon : icon,
-                color: selected
-                    ? scheme.onSecondaryContainer
-                    : scheme.onSurfaceVariant,
-                size: 22,
+    return Scaffold(
+      appBar: AppBar(title: Text(title), actions: const [SettingsButton()]),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (error == null) const LinearProgressIndicator(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: Text(
+              error ?? 'Loading your library…',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+          ),
+          if (error != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: FilledButton(
+                onPressed: onRetry,
+                child: const Text('Retry loading library'),
+              ),
+            )
+          else
+            Expanded(
+              child: GridView.builder(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate:
+                    const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 2,
+                      crossAxisSpacing: 12,
+                      mainAxisSpacing: 16,
+                      childAspectRatio: 1.4,
+                    ),
+                itemCount: 6,
+                itemBuilder: (_, _) => DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                ),
               ),
             ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight:
-                    selected ? FontWeight.w700 : FontWeight.w500,
-                color: selected
-                    ? scheme.onSecondaryContainer
-                    : scheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
+        ],
       ),
     );
   }

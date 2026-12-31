@@ -2,38 +2,41 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../theme.dart';
 
-enum MossThemeMode { system, light, dark, amoled }
+enum MossThemeMode { system, light, dark }
 
 extension MossThemeModeLabel on MossThemeMode {
   String get label => switch (this) {
         MossThemeMode.system => 'System',
         MossThemeMode.light => 'Light',
         MossThemeMode.dark => 'Dark',
-        MossThemeMode.amoled => 'AMOLED black',
       };
 }
 
 class ThemeProvider extends ChangeNotifier {
   static const _modeKey = 'moss_theme_mode';
   static const _themeKey = 'moss_theme_id';
+  static const _pureBlackKey = 'moss_pure_black';
 
   MossThemeMode _mode = MossThemeMode.system;
   String _themeId = MossThemes.all.first.id;
+  bool _pureBlack = false;
 
   MossThemeMode get mode => _mode;
   String get themeId => _themeId;
+  bool get pureBlack => _pureBlack;
   MossThemeDef get themeDef => MossThemes.byId(_themeId);
 
   ThemeData resolve(Brightness platform) {
     final dark = switch (_mode) {
       MossThemeMode.light => false,
-      MossThemeMode.dark || MossThemeMode.amoled => true,
+      MossThemeMode.dark => true,
       MossThemeMode.system => platform == Brightness.dark,
     };
     return MossThemes.themeFor(
       themeDef,
       brightness: dark ? Brightness.dark : Brightness.light,
-      amoled: _mode == MossThemeMode.amoled,
+      // Pure black is a Dark-only switch; light ignores it.
+      pureBlack: dark && _pureBlack,
     );
   }
 
@@ -41,16 +44,27 @@ class ThemeProvider extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     final rawMode = prefs.getString(_modeKey) ??
         prefs.getString('moss_theme'); // v1.0 key — migrate once
-    if (rawMode != null) {
+    _pureBlack = prefs.getBool(_pureBlackKey) ?? false;
+    if (rawMode == 'amoled') {
+      // Earlier versions had AMOLED as a fourth mode; it is now the
+      // Pure black switch under Dark.
+      _mode = MossThemeMode.dark;
+      _pureBlack = true;
+      await prefs.setString(_modeKey, _mode.name);
+      await prefs.setBool(_pureBlackKey, true);
+    } else if (rawMode != null) {
       _mode = MossThemeMode.values.firstWhere(
         (m) => m.name == rawMode,
         orElse: () => MossThemeMode.system,
       );
     }
     final rawTheme = prefs.getString(_themeKey);
-    if (rawTheme != null &&
-        MossThemes.all.any((t) => t.id == rawTheme)) {
-      _themeId = rawTheme;
+    if (rawTheme != null) {
+      // forest/meadow map to emerald; unknown ids fall back to emerald.
+      _themeId = MossThemes.migrateId(rawTheme);
+      if (_themeId != rawTheme) {
+        await prefs.setString(_themeKey, _themeId);
+      }
     }
     notifyListeners();
   }
@@ -62,12 +76,18 @@ class ThemeProvider extends ChangeNotifier {
     await prefs.setString(_modeKey, mode.name);
   }
 
-  Future<void> setTheme(String id) async {
-    if (!MossThemes.all.any((t) => t.id == id)) return;
-    _themeId = id;
+  Future<void> setPureBlack(bool value) async {
+    _pureBlack = value;
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_themeKey, id);
+    await prefs.setBool(_pureBlackKey, value);
+  }
+
+  Future<void> setTheme(String id) async {
+    _themeId = MossThemes.migrateId(id);
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_themeKey, _themeId);
   }
 
   Future<void> cycle() async {

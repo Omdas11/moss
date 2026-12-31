@@ -11,6 +11,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.provider.MediaStore
+import io.flutter.plugin.common.StandardMethodCodec
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -18,6 +20,59 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var pendingPermissionResult: MethodChannel.Result? = null
 
+    private var recorder: android.media.MediaRecorder? = null
+    private var player: android.media.MediaPlayer? = null
+    private var pendingMic: MethodChannel.Result? = null
+    private fun stopAudio(){
+        recorder?.let { runCatching { it.stop() };it.release() }
+        recorder=null
+        player?.release()
+        player=null
+    }
+    override fun onPause(){
+        stopAudio()
+        super.onPause()
+    }
+    private fun registerVoice(engine: FlutterEngine){
+        MethodChannel(engine.dartExecutor.binaryMessenger,"moss.voice").setMethodCallHandler { call, result ->
+            try {
+                stopAudio()
+                if(call.method=="permission"){
+                    if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){
+                        result.success(true)
+                    }else{
+                        pendingMic=result
+                        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO),1002)
+                    }
+                }else{
+                    val id=call.arguments as? String
+                    if(id!=null){
+                        require(id.matches(Regex("[0-9]+")))
+                        val path=java.io.File(filesDir,"note-$id.m4a").absolutePath
+                        when(call.method){
+                            "record" -> {
+                                recorder=android.media.MediaRecorder()
+                                recorder!!.apply{
+                                    setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
+                                    setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+                                    setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
+                                    setOutputFile(path)
+                                    prepare()
+                                    start()
+                                }
+                            }
+                            "play" -> {
+                                player=android.media.MediaPlayer()
+                                player!!.apply{setDataSource(path);prepare();start()}
+                            }
+                            "remove" -> java.io.File(path).delete()
+                        }
+                    }
+                    result.success(null)
+                }
+            }catch(e:Exception){ stopAudio();result.error("VOICE","Could not use audio",null) }
+        }
+    }
     companion object {
         private const val NOTIFICATION_PERMISSION_CODE = 1001
         private const val CHANNEL_ID = "moss_updates"
@@ -25,12 +80,58 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        // Moss is fully offline: this channel only reads local disk stats.
+        cacheDir.listFiles()?.filter { it.name.startsWith("moss-preview-") }?.forEach { it.delete() }
+        MossTools(this, flutterEngine)
+        registerVoice(flutterEngine)
+        // Query and encode the result on a serial background task queue.
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
         MethodChannel(
-            flutterEngine.dartExecutor.binaryMessenger,
-            "moss.storage",
+            messenger, "moss.storage", StandardMethodCodec.INSTANCE,
+            messenger.makeBackgroundTaskQueue()
         ).setMethodCallHandler { call, result ->
-            if (call.method == "getFreeSpace") {
+            if (call.method == "folders") {
+                try {
+                    val folders = linkedMapOf<String,String>()
+                    val pathColumn = if (Build.VERSION.SDK_INT >= 29) "relative_path" else "bucket_display_name"
+                    contentResolver.query(MediaStore.Files.getContentUri("external"),
+                        arrayOf(pathColumn), "media_type IN (1,3)", null, null)?.use {
+                        while (it.moveToNext()) {
+                            val path = it.getString(0)?.trimEnd('/') ?: continue
+                            folders[path.substringAfterLast('/')] = "$path/"
+                        }
+                    }
+                    result.success(folders)
+                } catch (_: Exception) {
+                    result.error("UNAVAILABLE", "Cannot read folders", null)
+                }
+            } else if (call.method == "timeline") {
+                try { result.success(timeline(contentResolver, call)) }
+                catch (_: Exception) { result.error("UNAVAILABLE", "Cannot read timeline", null) }
+            } else if (call.method == "getMediaSizes") {
+                try {
+                    val sizes = HashMap<String, Long>()
+                    val cursor = contentResolver.query(
+                        MediaStore.Files.getContentUri("external"),
+                        arrayOf(android.provider.BaseColumns._ID, MediaStore.MediaColumns.SIZE),
+                        "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?,?)",
+                        arrayOf(
+                            MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
+                            MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()
+                        ), null
+                    ) ?: error("MediaStore unavailable")
+                    cursor.use {
+                        while (it.moveToNext()) {
+                            if (!it.isNull(1)) {
+                                val bytes = it.getLong(1)
+                                if (bytes >= 0) sizes[it.getString(0)] = bytes
+                            }
+                        }
+                    }
+                    result.success(sizes)
+                } catch (_: Exception) {
+                    result.error("UNAVAILABLE", "Could not read media sizes", null)
+                }
+            } else if (call.method == "getFreeSpace") {
                 try {
                     val stat = StatFs(Environment.getExternalStorageDirectory().path)
                     result.success(stat.availableBytes)
@@ -126,6 +227,10 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if(requestCode==1002){
+            pendingMic?.success(grantResults.firstOrNull()==PackageManager.PERMISSION_GRANTED)
+            pendingMic=null
+        }
         if (requestCode == NOTIFICATION_PERMISSION_CODE) {
             val granted = grantResults.isNotEmpty() &&
                 grantResults[0] == PackageManager.PERMISSION_GRANTED

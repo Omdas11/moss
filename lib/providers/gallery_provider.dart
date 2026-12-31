@@ -1,7 +1,12 @@
+import 'timeline.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+
+import '../services/vault.dart';
+
 import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
@@ -19,36 +24,47 @@ enum SortMode { dateNew, dateOld, sizeLarge, name, folder }
 
 extension SortModeLabel on SortMode {
   String get label => switch (this) {
-        SortMode.dateNew => 'Newest first',
-        SortMode.dateOld => 'Oldest first',
-        SortMode.sizeLarge => 'Largest first',
-        SortMode.name => 'Name (A–Z)',
-        SortMode.folder => 'Folder (A–Z)',
-      };
+    SortMode.dateNew => 'Newest first',
+    SortMode.dateOld => 'Oldest first',
+    SortMode.sizeLarge => 'Largest first',
+    SortMode.name => 'Name (A–Z)',
+    SortMode.folder => 'Folder (A–Z)',
+  };
 }
 
 enum MossFilter { all, photos, videos, screenshots, favourites, duplicates }
+
+/// Which folders the Photos home grid shows (user addition, Phase 4).
+enum HomeFolderMode { camera, selected, all }
+
+extension HomeFolderModeLabel on HomeFolderMode {
+  String get label => switch (this) {
+    HomeFolderMode.camera => 'Camera folder only',
+    HomeFolderMode.selected => 'Selected folders',
+    HomeFolderMode.all => 'All folders',
+  };
+}
 
 /// Grid layout choice, persisted per view (Photos vs folder/album views).
 enum MossView { grid, compact, list }
 
 extension MossViewLabel on MossView {
   String get label => switch (this) {
-        MossView.grid => 'Grid',
-        MossView.compact => 'Compact grid',
-        MossView.list => 'List',
-      };
+    MossView.grid => 'Grid',
+    MossView.compact => 'Compact grid',
+    MossView.list => 'List',
+  };
 }
 
 extension MossFilterLabel on MossFilter {
   String get label => switch (this) {
-        MossFilter.all => 'All',
-        MossFilter.photos => 'Photos',
-        MossFilter.videos => 'Videos',
-        MossFilter.screenshots => 'Screenshots',
-        MossFilter.favourites => 'Favourites',
-        MossFilter.duplicates => 'Duplicates',
-      };
+    MossFilter.all => 'All',
+    MossFilter.photos => 'Photos',
+    MossFilter.videos => 'Videos',
+    MossFilter.screenshots => 'Screenshots',
+    MossFilter.favourites => 'Favourites',
+    MossFilter.duplicates => 'Duplicates',
+  };
 }
 
 /// One item in Moss Trash: the original file bytes are kept in the app's
@@ -67,29 +83,28 @@ class TrashItem {
   });
 
   factory TrashItem.fromJson(Map<String, dynamic> j) => TrashItem(
-        id: j['id'] as String,
-        title: j['title'] as String? ?? 'Photo',
-        isVideo: j['isVideo'] as bool? ?? false,
-        deletedAt:
-            DateTime.fromMillisecondsSinceEpoch(j['deletedAt'] as int),
-        filePath: j['filePath'] as String,
-        width: j['width'] as int? ?? 0,
-        height: j['height'] as int? ?? 0,
-        size: j['size'] as int? ?? 0,
-        dateTakenMs: j['dateTakenMs'] as int? ?? 0,
-      );
+    id: j['id'] as String,
+    title: j['title'] as String? ?? 'Photo',
+    isVideo: j['isVideo'] as bool? ?? false,
+    deletedAt: DateTime.fromMillisecondsSinceEpoch(j['deletedAt'] as int),
+    filePath: j['filePath'] as String,
+    width: j['width'] as int? ?? 0,
+    height: j['height'] as int? ?? 0,
+    size: j['size'] as int? ?? 0,
+    dateTakenMs: j['dateTakenMs'] as int? ?? 0,
+  );
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'title': title,
-        'isVideo': isVideo,
-        'deletedAt': deletedAt.millisecondsSinceEpoch,
-        'filePath': filePath,
-        'width': width,
-        'height': height,
-        'size': size,
-        'dateTakenMs': dateTakenMs,
-      };
+    'id': id,
+    'title': title,
+    'isVideo': isVideo,
+    'deletedAt': deletedAt.millisecondsSinceEpoch,
+    'filePath': filePath,
+    'width': width,
+    'height': height,
+    'size': size,
+    'dateTakenMs': dateTakenMs,
+  };
 
   final String id;
   final String title;
@@ -101,8 +116,7 @@ class TrashItem {
   final int size;
   final int dateTakenMs;
 
-  int get daysLeft =>
-      30 - DateTime.now().difference(deletedAt).inDays;
+  int get daysLeft => 30 - DateTime.now().difference(deletedAt).inDays;
 }
 
 /// One item in the PIN-locked folder: file bytes live in the app's private
@@ -113,6 +127,7 @@ class LockedItem {
     required this.title,
     required this.isVideo,
     required this.lockedAt,
+    this.album = '',
     required this.filePath,
     required this.width,
     required this.height,
@@ -121,32 +136,35 @@ class LockedItem {
   });
 
   factory LockedItem.fromJson(Map<String, dynamic> j) => LockedItem(
-        id: j['id'] as String,
-        title: j['title'] as String? ?? 'Photo',
-        isVideo: j['isVideo'] as bool? ?? false,
-        lockedAt: DateTime.fromMillisecondsSinceEpoch(j['lockedAt'] as int),
-        filePath: j['filePath'] as String,
-        width: j['width'] as int? ?? 0,
-        height: j['height'] as int? ?? 0,
-        size: j['size'] as int? ?? 0,
-        dateTakenMs: j['dateTakenMs'] as int? ?? 0,
-      );
+    id: j['id'] as String,
+    title: j['title'] as String? ?? 'Photo',
+    isVideo: j['isVideo'] as bool? ?? false,
+    album: j['album'] as String? ?? '',
+    lockedAt: DateTime.fromMillisecondsSinceEpoch(j['lockedAt'] as int),
+    filePath: j['filePath'] as String,
+    width: j['width'] as int? ?? 0,
+    height: j['height'] as int? ?? 0,
+    size: j['size'] as int? ?? 0,
+    dateTakenMs: j['dateTakenMs'] as int? ?? 0,
+  );
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'title': title,
-        'isVideo': isVideo,
-        'lockedAt': lockedAt.millisecondsSinceEpoch,
-        'filePath': filePath,
-        'width': width,
-        'height': height,
-        'size': size,
-        'dateTakenMs': dateTakenMs,
-      };
+    'id': id,
+    'title': title,
+    'isVideo': isVideo,
+    'album': album,
+    'lockedAt': lockedAt.millisecondsSinceEpoch,
+    'filePath': filePath,
+    'width': width,
+    'height': height,
+    'size': size,
+    'dateTakenMs': dateTakenMs,
+  };
 
   final String id;
   final String title;
   final bool isVideo;
+  final String album;
   final DateTime lockedAt;
   final String filePath;
   final int width;
@@ -155,8 +173,80 @@ class LockedItem {
   final int dateTakenMs;
 }
 
+class GallerySettings {
+  MossView photos = MossView.grid, folders = MossView.grid;
+  int columns = 4;
+}
+
+class GallerySelection {
+  final ids = <String>{};
+  final pinned = <String, AssetEntity>{};
+}
+
+/// Derived Albums data, cached in [GalleryProvider.albumsSummary].
+class AlbumsSummary {
+  const AlbumsSummary({
+    required this.videos,
+    required this.screenshots,
+    required this.covers,
+    required this.folders,
+    required this.months,
+  });
+  final int videos;
+  final int screenshots;
+  final Map<String, AssetEntity> covers;
+  final List<MapEntry<String, int>> folders;
+  final List<MapEntry<(int, int), int>> months;
+}
+
 class GalleryProvider extends ChangeNotifier {
+  bool ready = false, appLock = false;
+  Future<void> setAppLock(bool v) async {
+    await (await SharedPreferences.getInstance()).setBool("appLock", v);
+    appLock = v;
+    notifyListeners();
+  }
+
+  bool deviceUnlock = false;
+  Future<void> setDeviceUnlock(bool v) async {
+    await (await SharedPreferences.getInstance()).setBool("deviceUnlock", v);
+    deviceUnlock = v;
+    notifyListeners();
+  }
+
   GalleryProvider();
+  final notes = <String, Map<String, List<String>>>{};
+  Future<void> annotate(
+    List<AssetEntity> items,
+    String field,
+    String value,
+  ) async {
+    for (final item in items) {
+      final fields = notes.putIfAbsent(item.id, () => {});
+      final values = fields.putIfAbsent(field, () => []);
+      if (field == 'index') values.clear();
+      if (!values.contains(value)) values.add(value);
+    }
+    await _saveNotes();
+    notifyListeners();
+  }
+
+  Future<void> _saveNotes() async {
+    await (await SharedPreferences.getInstance()).setString(
+      'notes',
+      jsonEncode(notes),
+    );
+  }
+
+  void _loadNotes(SharedPreferences prefs) {
+    final data = jsonDecode(prefs.getString('notes') ?? '{}') as Map;
+    for (final e in data.entries) {
+      notes[e.key as String] = {
+        for (final f in (e.value as Map).entries)
+          f.key as String: List<String>.from(f.value as List),
+      };
+    }
+  }
 
   // ----- library state -----
   PermissionState _permission = PermissionState.notDetermined;
@@ -179,8 +269,11 @@ class GalleryProvider extends ChangeNotifier {
   bool loadingMore = false;
 
   // ----- view options (persisted per view) -----
-  MossView photosView = MossView.grid;
-  MossView folderView = MossView.grid;
+  final settings = GallerySettings();
+  MossView get photosView => settings.photos;
+  set photosView(MossView v) => settings.photos = v;
+  MossView get folderView => settings.folders;
+  set folderView(MossView v) => settings.folders = v;
 
   List<AssetEntity> assets = [];
   List<AssetPathEntity> albums = [];
@@ -198,6 +291,73 @@ class GalleryProvider extends ChangeNotifier {
   // ----- sort / filter state -----
   SortMode sort = SortMode.dateNew;
   MossFilter chip = MossFilter.all;
+  HomeFolderMode homeFolderMode = HomeFolderMode.camera;
+  final Set<String> selectedHomeFolders = {};
+  List<String> customAlbums = [];
+  bool get homeFoldersActive => homeFolderMode != HomeFolderMode.all;
+  List<String>? get homeFolderNames => switch (homeFolderMode) {
+    HomeFolderMode.camera => const ['Camera'],
+    HomeFolderMode.selected => selectedHomeFolders.toList()..sort(),
+    HomeFolderMode.all => null,
+  };
+  String get homeFolderLabel => switch (homeFolderMode) {
+    HomeFolderMode.camera => 'Showing Camera folder only',
+    HomeFolderMode.selected =>
+      'Showing ${selectedHomeFolders.length} selected folder${selectedHomeFolders.length == 1 ? '' : 's'}',
+    HomeFolderMode.all => 'Showing all folders',
+  };
+
+  /// Default for the home folder filter: camera-only on a fresh install,
+  /// all folders for existing users (any saved 2.3.0 preference) so an
+  /// update never makes photos appear to vanish.
+  static HomeFolderMode resolveHomeFolderMode(SharedPreferences prefs) {
+    final saved = prefs.getString('moss_home_folders_mode');
+    for (final m in HomeFolderMode.values) {
+      if (m.name == saved) return m;
+    }
+    const existingSignals = [
+      'moss_columns',
+      'moss_photos_view',
+      'moss_folder_view',
+      'moss_favourites',
+      'notes',
+      'moss_pin_hash',
+      'appLock',
+    ];
+    return existingSignals.any(prefs.containsKey)
+        ? HomeFolderMode.all
+        : HomeFolderMode.camera;
+  }
+
+  Future<void> setHomeFolderMode(
+    HomeFolderMode mode, {
+    Set<String>? selected,
+  }) async {
+    homeFolderMode = mode;
+    if (selected != null) {
+      selectedHomeFolders
+        ..clear()
+        ..addAll(selected);
+    }
+    clearSelection();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('moss_home_folders_mode', mode.name);
+    await prefs.setStringList(
+      'moss_home_folders_selected',
+      selectedHomeFolders.toList()..sort(),
+    );
+    _updateQuery();
+  }
+
+  Future<bool> createCustomAlbum(String name) async {
+    final clean = name.trim();
+    if (clean.isEmpty || customAlbums.contains(clean)) return false;
+    customAlbums = [...customAlbums, clean];
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList('moss_custom_albums', customAlbums);
+    notifyListeners();
+    return true;
+  }
   int? filterYear;
   int? filterMonth;
   int? filterDay;
@@ -222,13 +382,14 @@ class GalleryProvider extends ChangeNotifier {
   bool get freeSpaceChecked => _freeSpaceChecked;
 
   // ----- multi-select -----
-  final Set<String> selected = {};
+  final selection = GallerySelection();
+  Set<String> get selected => selection.ids;
 
-  int columns = 3;
+  int get columns => settings.columns;
+  set columns(int value) => settings.columns = value;
 
   // ----- derived -----
-  bool get isScreenshotAsset =>
-      assets.any((a) => _isScreenshot(a));
+  bool get isScreenshotAsset => assets.any((a) => _isScreenshot(a));
 
   bool _isScreenshot(AssetEntity a) {
     final p = (a.relativePath ?? '').toLowerCase();
@@ -270,58 +431,125 @@ class GalleryProvider extends ChangeNotifier {
       list = list.where((a) => a.createDateTime.day == filterDay);
     }
     if (minSizeBytes != null) {
-      list = list.where(
-          (a) => (sizes[a.id] ?? 0) >= minSizeBytes!);
+      list = list.where((a) => (sizes[a.id] ?? 0) >= minSizeBytes!);
     }
     final sorted = list.toList();
     switch (sort) {
       case SortMode.dateNew:
-        sorted.sort((a, b) =>
-            b.createDateTime.compareTo(a.createDateTime));
+        sorted.sort((a, b) => b.createDateTime.compareTo(a.createDateTime));
       case SortMode.dateOld:
-        sorted.sort((a, b) =>
-            a.createDateTime.compareTo(b.createDateTime));
+        sorted.sort((a, b) => a.createDateTime.compareTo(b.createDateTime));
       case SortMode.sizeLarge:
-        sorted.sort((a, b) =>
-            (sizes[b.id] ?? 0).compareTo(sizes[a.id] ?? 0));
+        sorted.sort((a, b) => (sizes[b.id] ?? 0).compareTo(sizes[a.id] ?? 0));
       case SortMode.name:
-        sorted.sort((a, b) => (a.title ?? a.id)
-            .toLowerCase()
-            .compareTo((b.title ?? b.id).toLowerCase()));
+        sorted.sort(
+          (a, b) => (a.title ?? a.id).toLowerCase().compareTo(
+            (b.title ?? b.id).toLowerCase(),
+          ),
+        );
       case SortMode.folder:
-        sorted.sort((a, b) =>
-            folderOf(a).compareTo(folderOf(b)));
+        sorted.sort((a, b) => folderOf(a).compareTo(folderOf(b)));
     }
     return sorted;
+  }
+
+  int get memoryCount => timeline?.memoryIds.length ?? memories.length;
+  Future<List<AssetEntity>> loadMemories() async {
+    final ids = timeline?.memoryIds;
+    if (ids == null) return memories;
+    final result = <AssetEntity>[];
+    for (var i = 0; i < ids.length; i += pageLength) {
+      result.addAll(
+        await Timeline.byIds(
+          ids.sublist(i, math.min(i + pageLength, ids.length)),
+        ),
+      );
+    }
+    return result;
   }
 
   /// Photos taken today (same month + day) in past years.
   List<AssetEntity> get memories {
     final now = DateTime.now();
     return assets
-        .where((a) =>
-            a.createDateTime.month == now.month &&
-            a.createDateTime.day == now.day &&
-            a.createDateTime.year < now.year)
+        .where(
+          (a) =>
+              a.createDateTime.month == now.month &&
+              a.createDateTime.day == now.day &&
+              a.createDateTime.year < now.year,
+        )
         .toList()
       ..sort((a, b) => b.createDateTime.compareTo(a.createDateTime));
   }
 
+  AlbumsSummary? _albumsSummary;
+
+  /// Folder/month counts and covers for Albums, computed once per
+  /// catalog change instead of on every build (Phase 1).
+  AlbumsSummary get albumsSummary {
+    final cached = _albumsSummary;
+    if (cached != null) return cached;
+    var videos = 0;
+    var screenshots = 0;
+    final covers = <String, AssetEntity>{};
+    final folderCounts = <String, int>{};
+    final monthCounts = <(int, int), int>{};
+    for (final a in assets) {
+      if (a.type == AssetType.video) videos++;
+      if (_isScreenshot(a)) screenshots++;
+      final f = folderOf(a);
+      covers.putIfAbsent(f, () => a);
+      folderCounts[f] = (folderCounts[f] ?? 0) + 1;
+      final k = (a.createDateTime.year, a.createDateTime.month);
+      monthCounts[k] = (monthCounts[k] ?? 0) + 1;
+    }
+    const priority = ['Camera', 'Screenshots', 'Downloads'];
+    final folders = folderCounts.entries.toList()
+      ..sort((a, b) {
+        final pa = priority.indexOf(a.key);
+        final pb = priority.indexOf(b.key);
+        if (pa >= 0 || pb >= 0) {
+          if (pa < 0) return 1;
+          if (pb < 0) return -1;
+          return pa.compareTo(pb);
+        }
+        final recent = covers[b.key]!.createDateTime.compareTo(
+          covers[a.key]!.createDateTime,
+        );
+        return recent != 0 ? recent : b.value.compareTo(a.value);
+      });
+    final months = monthCounts.entries.toList()
+      ..sort(
+        (a, b) => b.key.$1 != a.key.$1
+            ? b.key.$1.compareTo(a.key.$1)
+            : b.key.$2.compareTo(a.key.$2),
+      );
+    return _albumsSummary = AlbumsSummary(
+      videos: videos,
+      screenshots: screenshots,
+      covers: covers,
+      folders: folders,
+      months: months,
+    );
+  }
+
   /// Months present in the library, newest first, as (year, month).
   List<(int, int)> get availableMonths {
+    if (timeline != null && timeline!.months.isNotEmpty)
+      return timeline!.months;
     final set = <(int, int)>{};
     for (final a in assets) {
       set.add((a.createDateTime.year, a.createDateTime.month));
     }
     final list = set.toList()
-      ..sort((a, b) => b.$1 != a.$1
-          ? b.$1.compareTo(a.$1)
-          : b.$2.compareTo(a.$2));
+      ..sort(
+        (a, b) => b.$1 != a.$1 ? b.$1.compareTo(a.$1) : b.$2.compareTo(a.$2),
+      );
     return list;
   }
 
   int get totalKnownBytes =>
-      sizes.values.fold<int>(0, (p, e) => p + e);
+      assets.fold<int>(0, (p, a) => p + (sizes[a.id] ?? 0));
 
   // ----- storage breakdown (Profile tab) -----
   int get photosBytes => assets
@@ -337,9 +565,7 @@ class GalleryProvider extends ChangeNotifier {
       .fold<int>(0, (p, a) => p + (sizes[a.id] ?? 0));
 
   int get downloadsBytes => assets
-      .where(
-        (a) => (a.relativePath ?? '').toLowerCase().contains('download'),
-      )
+      .where((a) => (a.relativePath ?? '').toLowerCase().contains('download'))
       .fold<int>(0, (p, a) => p + (sizes[a.id] ?? 0));
 
   /// Biggest folders by known size, top 5, as (folder name, bytes).
@@ -371,8 +597,7 @@ class GalleryProvider extends ChangeNotifier {
     return waste;
   }
 
-  int get trashBytes =>
-      trash.fold<int>(0, (p, t) => p + t.size);
+  int get trashBytes => trash.fold<int>(0, (p, t) => p + t.size);
 
   /// Free space on the shared storage volume, via the platform channel.
   /// Returns null when it cannot be obtained — the UI omits it then.
@@ -390,8 +615,15 @@ class GalleryProvider extends ChangeNotifier {
     }
   }
 
-  bool get sizesComplete =>
-      assets.isNotEmpty && sizes.length >= assets.length;
+  bool sizesComplete = false;
+  bool sizesUnavailable = false;
+  int get knownSizeCount => assets.where((a) => sizes.containsKey(a.id)).length;
+  String get storageSummary {
+    if (!hasPermission) return 'Allow media access to see storage.';
+    if (sizesUnavailable) return 'Sizes unavailable. Tap to retry.';
+    if (!sizesComplete) return 'Reading media sizes…';
+    return '${formatBytes(totalKnownBytes)} across $knownSizeCount of ${assets.length} items';
+  }
 
   List<AssetEntity> get biggestFiles {
     final list = assets.toList()
@@ -405,12 +637,9 @@ class GalleryProvider extends ChangeNotifier {
     MossLog().log('app', 'Moss $kMossVersion+$kMossBuild started');
     try {
       await _loadLocalState();
+      ready = true;
     } catch (e) {
-      MossLog().log(
-        'init',
-        'Failed to load local state: $e',
-        level: 'error',
-      );
+      MossLog().log('init', 'Failed to load local state: $e', level: 'error');
     }
     try {
       _permission = await PhotoManager.requestPermissionExtend();
@@ -457,10 +686,6 @@ class GalleryProvider extends ChangeNotifier {
     }
   }
 
-  /// Fast first load: the first page (~100 assets) is shown immediately;
-  /// the remaining pages load in the background without blocking the UI.
-  /// Never blocks first paint on the full scan, the sizes scan or the
-  /// hash scan.
   int _loadGen = 0;
 
   /// Loads the library with a 30-second watchdog: if the first page has
@@ -470,8 +695,9 @@ class GalleryProvider extends ChangeNotifier {
   /// the error when the first page does arrive.
   Future<void> loadLibrary() async {
     _loadGen++;
+    _sizing = null;
     final gen = _loadGen;
-    loading = true;
+    loading = timeline == null;
     error = null;
     loadProgress = 0;
     notifyListeners();
@@ -479,7 +705,9 @@ class GalleryProvider extends ChangeNotifier {
     try {
       await _loadLibraryInner(gen).timeout(const Duration(seconds: 30));
     } on TimeoutException {
-      error = 'Loading your photos is taking too long. '
+      if (gen != _loadGen) return;
+      error =
+          'Loading your photos is taking too long. '
           'Please check photo permission and try again.';
       loading = false;
       MossLog().log('library', 'Load timed out after 30s', level: 'error');
@@ -488,6 +716,7 @@ class GalleryProvider extends ChangeNotifier {
       );
       notifyListeners();
     } catch (e) {
+      if (gen != _loadGen) return;
       error = e.toString();
       loading = false;
       MossLog().log('library', 'Load failed: $e', level: 'error');
@@ -498,90 +727,222 @@ class GalleryProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> _loadLibraryInner(int gen) async {
-    albums = await PhotoManager.getAssetPathList(
-      type: RequestType.all,
-      onlyAll: false,
-    );
-    final all = albums.firstWhere(
-      (p) => p.isAll,
-      orElse: () => albums.first,
-    );
-    final count = await all.assetCountAsync;
-    const firstPageSize = 100;
-    final first = await all.getAssetListPaged(
-      page: 0,
-      size: firstPageSize,
-    );
-    assets = first;
-    error = null; // a late success after a timeout clears the error
-    loadProgress = count == 0 ? 1 : first.length / count;
-    loading = false;
-    _purgeExpiredTrash();
+  Timeline? timeline;
+  void Function(List<AssetEntity>)? warmFirstRow;
+  Stopwatch? _firstThumbnail;
+  bool get timingThumbnail => _firstThumbnail?.isRunning ?? false;
+  void thumbnailPainted() {
+    if (!timingThumbnail) return;
+    _firstThumbnail!.stop();
     MossLog().log(
-      'library',
-      'First page loaded: ${first.length} of $count assets',
+      'performance',
+      'First Photos thumbnail after permission: ${_firstThumbnail!.elapsedMilliseconds} ms',
     );
+  }
+
+  bool _listening = false;
+  Timer? _changeTimer;
+  bool _closed = false;
+  bool _catalogWanted = false;
+  bool _catalogStale = false;
+  bool _mediaChanged = false;
+  bool catalogReady = false;
+  String? catalogError;
+  int _catalogGen = 0;
+
+  Future<void> _loadLibraryInner(int gen) async {
+    final previous = timeline;
+    _firstThumbnail ??= (Stopwatch()..start());
+    final next = await Timeline.query(
+      prime: previous == null,
+      onFirstRange: (items) {
+        if (!_closed && gen == _loadGen && !appLock) warmFirstRow?.call(items);
+      },
+      sort: sort.name,
+      chip: chip.name,
+      year: filterYear,
+      month: filterMonth,
+      day: filterDay,
+      minBytes: minSizeBytes,
+      folders: homeFolderNames,
+      only: switch (chip) {
+        MossFilter.favourites => favourites.toList(),
+        MossFilter.duplicates => duplicateIds.toList(),
+        _ => null,
+      },
+    );
+    if (gen != _loadGen || _closed) return;
+    if (previous != null && !_queryChanged) next.reuse(previous);
+    final changed =
+        previous == null ||
+        previous.count != next.count ||
+        !listEquals(previous.hashes, next.hashes) ||
+        !mapEquals(previous.days, next.days) ||
+        !listEquals(previous.memoryIds, next.memoryIds);
+    if (changed || _queryChanged) timeline = next;
+    _queryChanged = false;
+    loading = false;
+    loadProgress = 1;
+    error = null;
+    if (changed) {
+      sizes.clear();
+      sizesComplete = false;
+      sizesUnavailable = false;
+      _purgeExpiredTrash();
+    }
+    final mediaChanged = _mediaChanged;
+    _mediaChanged = false;
+    if (catalogReady &&
+        (mediaChanged || changed) &&
+        !_matchesCatalog(next)) {
+      // Media changed under a cached catalog: refresh now if a catalog
+      // screen is showing, otherwise mark stale and refresh on return.
+      if (_catalogWanted) {
+        unawaited(loadCatalog());
+      } else {
+        _catalogStale = true;
+      }
+    } else if (_catalogWanted && !catalogReady) {
+      unawaited(loadCatalog());
+    }
     notifyListeners();
-    if (first.length < count) {
-      // Background: remaining pages, one page at a time.
-      unawaited(_loadRemainingPages(all, count, first.length, gen));
-    } else {
-      loadProgress = 1;
-      MossLog().log('library', 'Load finished: $count assets');
-      notifyListeners();
+    if (!_listening) {
+      _listening = true;
+      PhotoManager.addChangeCallback(_mediaChange);
+      try {
+        await PhotoManager.startChangeNotify();
+      } catch (_) {
+        PhotoManager.removeChangeCallback(_mediaChange);
+        _listening = false;
+      }
     }
   }
 
-  Future<void> _loadRemainingPages(
-    AssetPathEntity all,
-    int count,
-    int alreadyLoaded,
-    int gen,
-  ) async {
-    loadingMore = true;
-    try {
-      // Contiguous background load, 100 items per page (page 0 is the
-      // first page already on screen).
-      var loaded = alreadyLoaded;
-      var page = 1;
-      while (loaded < count) {
-        if (gen != _loadGen) return; // a fresh load started — stop
-        final chunk = await all.getAssetListPaged(page: page, size: 100);
-        if (chunk.isEmpty) break;
-        assets = [...assets, ...chunk];
-        loaded += chunk.length;
-        page++;
-        loadProgress = loaded / count;
-        notifyListeners();
+  bool _matchesCatalog(Timeline next) {
+    if (hasActiveFilters ||
+        homeFoldersActive ||
+        chip != MossFilter.all ||
+        sort != SortMode.dateNew ||
+        assets.length != next.count)
+      return false;
+    for (var i = 0; i < assets.length; i += pageLength) {
+      var hash = 17;
+      for (final a in assets.skip(i).take(pageLength)) {
+        hash =
+            ((hash * 31 + int.parse(a.id)) * 31 + (a.createDateSecond ?? 0)) *
+                31 +
+            (a.modifiedDateSecond ?? 0);
       }
-      loadProgress = 1;
-    } catch (_) {
-      // Background load failing must not blank the first page.
-    } finally {
-      if (gen == _loadGen) {
-        loadingMore = false;
-        MossLog().log(
-          'library',
-          'Background load finished: ${assets.length} assets',
+      if (hash != next.hashes[i ~/ pageLength]) return false;
+    }
+    return true;
+  }
+
+  bool _queryChanged = false;
+  void _updateQuery() {
+    if (timeline == null && !loading) {
+      notifyListeners();
+      return;
+    }
+    _queryChanged = true;
+    unawaited(loadLibrary());
+  }
+
+  void _mediaChange(MethodCall call) {
+    _mediaChanged = true;
+    scheduleRefresh();
+  }
+  void scheduleRefresh() {
+    _changeTimer?.cancel();
+    _changeTimer = Timer(const Duration(milliseconds: 350), () async {
+      try {
+        final p = await PhotoManager.getPermissionState(
+          requestOption: const PermissionRequestOption(),
         );
+        if (_closed) return;
+        _permission = p;
+        if (hasPermission) {
+          await loadLibrary();
+        } else {
+          _loadGen++;
+          _catalogGen++;
+          timeline = null;
+          assets = [];
+          catalogReady = false;
+          _catalogStale = false;
+          _albumsSummary = null;
+          _pinned.clear();
+          selected.clear();
+          loadingMore = false;
+          notifyListeners();
+        }
+      } catch (_) {
+        if (!_closed && hasPermission) await loadLibrary();
+      }
+    });
+  }
+
+  /// Albums/Search ask for the catalog; Photos releases it. The loaded
+  /// catalog stays cached across tab switches (Phase 1) and is only
+  /// reloaded when media changed while it was cached ([_catalogStale])
+  /// or on an explicit [loadCatalog] retry.
+  void needCatalog(bool value) {
+    _catalogWanted = value;
+    if (!value) return;
+    if (timeline != null &&
+        (!catalogReady || _catalogStale) &&
+        !loadingMore)
+      unawaited(loadCatalog());
+  }
+
+  Future<void> loadCatalog() async {
+    final gen = ++_catalogGen;
+    loadingMore = true;
+    catalogError = null;
+    notifyListeners();
+    try {
+      final token = RootIsolateToken.instance!;
+      final records = await compute(_catalog, token);
+      if (gen != _catalogGen) return;
+      assets = records;
+      catalogReady = true;
+      _catalogStale = false;
+      _albumsSummary = null;
+    } catch (e) {
+      if (gen == _catalogGen) catalogError = 'Could not read the library.';
+    } finally {
+      if (gen == _catalogGen) {
+        loadingMore = false;
         notifyListeners();
       }
     }
+  }
+
+  @override
+  void dispose() {
+    _closed = true;
+    _loadGen++;
+    _catalogGen++;
+    _changeTimer?.cancel();
+    if (_listening) {
+      PhotoManager.removeChangeCallback(_mediaChange);
+      unawaited(PhotoManager.stopChangeNotify());
+    }
+    super.dispose();
   }
 
   Future<void> refresh() => loadLibrary();
 
   // ----- local persistence -----
 
-  Future<Directory> get _docs async =>
-      getApplicationDocumentsDirectory();
+  Future<Directory> get _docs async => getApplicationDocumentsDirectory();
 
   Future<void> _loadLocalState() async {
     final prefs = await SharedPreferences.getInstance();
     favourites
       ..clear()
       ..addAll(prefs.getStringList('moss_favourites') ?? []);
+    columns = prefs.getInt("moss_columns") ?? 4;
     photosView = MossView.values.firstWhere(
       (v) => v.name == prefs.getString('moss_photos_view'),
       orElse: () => MossView.grid,
@@ -590,7 +951,23 @@ class GalleryProvider extends ChangeNotifier {
       (v) => v.name == prefs.getString('moss_folder_view'),
       orElse: () => MossView.grid,
     );
+    try {
+      _loadNotes(prefs);
+    } on FormatException {
+      notes.clear();
+    }
+    homeFolderMode = resolveHomeFolderMode(prefs);
+    selectedHomeFolders
+      ..clear()
+      ..addAll(prefs.getStringList('moss_home_folders_selected') ?? []);
+    customAlbums = prefs.getStringList('moss_custom_albums') ?? [];
+    if (!prefs.containsKey('moss_home_folders_mode')) {
+      await prefs.setString('moss_home_folders_mode', homeFolderMode.name);
+    }
+    deviceUnlock = prefs.getBool("deviceUnlock") ?? false;
     _pinHash = prefs.getString('moss_pin_hash');
+    appLock = hasPin && (prefs.getBool("appLock") ?? false);
+    ready = true;
     final dir = await _docs;
     final trashFile = File('${dir.path}/moss_trash.json');
     if (await trashFile.exists()) {
@@ -600,17 +977,19 @@ class GalleryProvider extends ChangeNotifier {
             .map((e) => TrashItem.fromJson(e as Map<String, dynamic>))
             .toList();
       } catch (_) {
+        Vault.blocked.add("trash");
         trash = [];
       }
     }
     final lockedFile = File('${dir.path}/moss_locked.json');
     if (await lockedFile.exists()) {
       try {
-        final raw = jsonDecode(await lockedFile.readAsString()) as List;
+        final raw = await Vault.readLocked(lockedFile);
         locked = raw
             .map((e) => LockedItem.fromJson(e as Map<String, dynamic>))
             .toList();
       } catch (_) {
+        Vault.blocked.add("locked");
         locked = [];
       }
     }
@@ -621,19 +1000,10 @@ class GalleryProvider extends ChangeNotifier {
     await prefs.setStringList('moss_favourites', favourites.toList());
   }
 
-  Future<void> _saveTrash() async {
-    final dir = await _docs;
-    await File('${dir.path}/moss_trash.json').writeAsString(
-      jsonEncode(trash.map((t) => t.toJson()).toList()),
-    );
-  }
-
-  Future<void> _saveLocked() async {
-    final dir = await _docs;
-    await File('${dir.path}/moss_locked.json').writeAsString(
-      jsonEncode(locked.map((t) => t.toJson()).toList()),
-    );
-  }
+  Future<void> _saveTrash() =>
+      Vault.writeIndex('trash', trash.map((t) => t.toJson()).toList());
+  Future<void> _saveLocked() =>
+      Vault.writeIndex('locked', locked.map((t) => t.toJson()).toList());
 
   Future<Directory> _trashDir() async {
     final dir = Directory('${(await _docs).path}/moss_trash');
@@ -649,14 +1019,14 @@ class GalleryProvider extends ChangeNotifier {
 
   void _purgeExpiredTrash() {
     final now = DateTime.now();
-    final expired =
-        trash.where((t) => now.difference(t.deletedAt).inDays >= 30);
+    final expired = trash.where(
+      (t) => now.difference(t.deletedAt).inDays >= 30,
+    );
     for (final t in expired) {
       File(t.filePath).delete().catchError((_) => File(t.filePath));
     }
     if (expired.isNotEmpty) {
-      trash.removeWhere(
-          (t) => now.difference(t.deletedAt).inDays >= 30);
+      trash.removeWhere((t) => now.difference(t.deletedAt).inDays >= 30);
       _saveTrash();
     }
   }
@@ -670,7 +1040,10 @@ class GalleryProvider extends ChangeNotifier {
       favourites.add(id);
     }
     await _saveFavourites();
-    notifyListeners();
+    if (chip == MossFilter.favourites)
+      _updateQuery();
+    else
+      notifyListeners();
   }
 
   bool isFavourite(String id) => favourites.contains(id);
@@ -690,9 +1063,7 @@ class GalleryProvider extends ChangeNotifier {
       }
     }
     if (files.isEmpty) return false;
-    await SharePlus.instance.share(
-      ShareParams(files: files),
-    );
+    await SharePlus.instance.share(ShareParams(files: files));
     return true;
   }
 
@@ -712,7 +1083,16 @@ class GalleryProvider extends ChangeNotifier {
   // ----- copy / move between folders -----
 
   /// All folder names present in the library, most items first.
+  Map<String, String> _destinations = {};
+  Future<void> loadDestinations() async {
+    if (timeline == null || catalogReady) return;
+    _destinations =
+        await _storageChannel.invokeMapMethod<String, String>('folders') ?? {};
+  }
+
   List<String> get folderNames {
+    if (!catalogReady && _destinations.isNotEmpty)
+      return _destinations.keys.toList();
     final counts = <String, int>{};
     for (final a in assets) {
       final f = folderOf(a);
@@ -726,6 +1106,8 @@ class GalleryProvider extends ChangeNotifier {
   /// The MediaStore relative path (e.g. "DCIM/Camera/") of a folder,
   /// taken from an asset that lives in it. Null when no asset is in it.
   String? relativePathOfFolder(String folder) {
+    if (!catalogReady && _destinations.containsKey(folder))
+      return _destinations[folder];
     for (final a in assets) {
       if (folderOf(a) == folder) {
         final p = a.relativePath;
@@ -739,6 +1121,45 @@ class GalleryProvider extends ChangeNotifier {
   /// (copies land next to that folder's other files) or, when
   /// [isNewFolder] is true, a brand-new folder created under Pictures/.
   /// Returns the assets that were copied successfully.
+  // Verify the saved media before allowing a move or removing a private copy.
+  static Future<bool> _verified(File source, AssetEntity saved) async {
+    final result = await saved.loadFile();
+    if (result == null ||
+        result.path == source.path ||
+        await result.length() != await source.length())
+      return false;
+    return Isolate.run(
+      () async =>
+          await sha256.bind(source.openRead()).first ==
+          await sha256.bind(result.openRead()).first,
+    );
+  }
+
+  void _added(AssetEntity saved) {
+    if (catalogReady) {
+      assets.removeWhere((a) => a.id == saved.id);
+      _albumsSummary = null;
+      assets.insert(0, saved);
+    }
+    notifyListeners();
+    scheduleRefresh();
+  }
+
+  Future<void> _removed(Set<String> ids) async {
+    if (ids.isEmpty) return;
+    assets.removeWhere((a) => ids.contains(a.id));
+    _albumsSummary = null;
+    favourites.removeAll(ids);
+    selected.removeAll(ids);
+    for (final id in ids) {
+      _pinned.remove(id);
+      sizes.remove(id);
+    }
+    notifyListeners();
+    scheduleRefresh();
+    await _saveFavourites();
+  }
+
   Future<List<AssetEntity>> copyAssets(
     List<AssetEntity> items, {
     required String destFolder,
@@ -757,27 +1178,31 @@ class GalleryProvider extends ChangeNotifier {
       }
       if (file == null) continue;
       try {
+        late AssetEntity saved;
         if (a.type == AssetType.video) {
-          await PhotoManager.editor.saveVideo(
+          saved = await PhotoManager.editor.saveVideo(
             file,
             title: a.title,
             relativePath: destRel,
             creationDate: a.createDateTime,
           );
         } else {
-          await PhotoManager.editor.saveImageWithPath(
+          saved = await PhotoManager.editor.saveImageWithPath(
             file.path,
             title: a.title,
             relativePath: destRel,
             creationDate: a.createDateTime,
           );
         }
-        copied.add(a);
+        if (saved.id != a.id && await _verified(file, saved)) {
+          _added(saved);
+          copied.add(a);
+        }
       } catch (_) {
         // One failed file must not stop the rest.
       }
     }
-    if (copied.isNotEmpty) await loadLibrary();
+
     return copied;
   }
 
@@ -794,37 +1219,39 @@ class GalleryProvider extends ChangeNotifier {
       isNewFolder: isNewFolder,
     );
     if (copied.isEmpty) return copied;
-    for (final a in copied) {
-      try {
-        await PhotoManager.editor.deleteWithIds([a.id]);
-      } catch (_) {}
-      assets.removeWhere((x) => x.id == a.id);
-      favourites.remove(a.id);
-      selected.remove(a.id);
-    }
-    notifyListeners();
-    return copied;
+    final deleted = await _deleteBatch(copied);
+    await _removed(deleted);
+    return copied.where((a) => deleted.contains(a.id)).toList();
   }
 
   // ----- sizes / storage -----
 
-  /// Fills in file sizes for assets that don't have one yet. Runs in the
-  /// background in batches; the grid and storage meter update as it goes.
-  Future<void> ensureSizes({int limit = 100000}) async {
-    var done = 0;
-    for (final a in assets) {
-      if (done >= limit) break;
-      if (sizes.containsKey(a.id)) continue;
-      try {
-        final f = await a.loadFile();
-        if (f != null) sizes[a.id] = await f.length();
-      } catch (_) {
-        // File unreadable — leave unknown.
+  // A snapshot includes later pages too. Concurrent consumers share one call.
+  Future<void>? _sizing;
+  Future<void> ensureSizes() {
+    if (!hasPermission || sizesComplete) return Future.value();
+    return _sizing ??= _readSizes(_loadGen);
+  }
+
+  Future<void> _readSizes(int generation) async {
+    sizesUnavailable = false;
+    try {
+      final result = await _storageChannel.invokeMapMethod<String, int>(
+        'getMediaSizes',
+      );
+      if (generation != _loadGen) return;
+      if (result == null) throw StateError('Missing size snapshot');
+      sizes.addAll(result);
+      sizesComplete = true;
+    } catch (_) {
+      if (generation != _loadGen) return;
+      sizesUnavailable = true;
+    } finally {
+      if (generation == _loadGen) {
+        _sizing = null;
+        notifyListeners();
       }
-      done++;
-      if (done % 50 == 0) notifyListeners();
     }
-    notifyListeners();
   }
 
   // ----- duplicates / similar / blurry scan -----
@@ -835,10 +1262,7 @@ class GalleryProvider extends ChangeNotifier {
   /// Possible blurry = very few bytes per pixel for its resolution.
   /// All three are labelled honestly in the UI; nothing is auto-deleted.
   ///
-  /// File paths are resolved on the main thread, then files are hashed in
-  /// batches of ~20 inside isolates ([Isolate.run]) so the UI stays
-  /// responsive. [stopScan] cancels cleanly between batches and KEEPS the
-  /// results found so far (scanDone=true, partial results).
+  /// Only matching byte lengths need a file read. Stop between streams.
   Future<void> scanDuplicates() async {
     if (scanning) return;
     scanning = true;
@@ -853,31 +1277,17 @@ class GalleryProvider extends ChangeNotifier {
     notifyListeners();
     MossLog().log('scan', 'Duplicate scan started');
     try {
-      final images =
-          assets.where((a) => a.type == AssetType.image).toList();
-      // Step 1: resolve paths + sizes on the main thread (cheap metadata).
+      final generation = _loadGen;
+      await ensureSizes();
+      if (generation != _loadGen || !sizesComplete) {
+        throw StateError('Media sizes unavailable. Please retry.');
+      }
       final entries = <_ScanEntry>[];
-      for (var i = 0; i < images.length; i++) {
-        final a = images[i];
-        if (i % 25 == 0) {
-          scanStatus = 'Listing ${i + 1} of ${images.length} photos…';
-          scanProgress = (i / images.length) * 0.1;
-          notifyListeners();
-        }
-        File? file;
-        try {
-          file = await a.loadFile();
-        } catch (_) {
-          continue;
-        }
-        if (file == null) continue;
-        int size;
-        try {
-          size = await file.length();
-        } catch (_) {
-          continue;
-        }
-        sizes[a.id] = size;
+      for (final a in assets) {
+        if (_scanCancelled) break;
+        if (a.type != AssetType.image) continue;
+        final size = sizes[a.id];
+        if (size == null || size <= 0) continue;
         final pixels = math.max(1, a.width * a.height);
         // Heuristic only: under 0.05 bytes per pixel is unusually small
         // for a photo of this resolution — likely blurry / low detail.
@@ -885,45 +1295,47 @@ class GalleryProvider extends ChangeNotifier {
         entries.add(
           _ScanEntry(
             id: a.id,
-            path: file.path,
+            asset: a,
             size: size,
             dims: '${a.width}x${a.height}',
           ),
         );
       }
-      // Step 2: hash in batches of 20 inside isolates.
+      // Keep similarity grouping independent of exact-match candidates.
       final byHash = <String, List<String>>{};
       final byDims = <String, List<(String, int)>>{};
       for (final e in entries) {
         byDims.putIfAbsent(e.dims, () => []).add((e.id, e.size));
       }
-      const batchSize = 20;
-      var hashed = 0;
-      for (var start = 0; start < entries.length; start += batchSize) {
-        if (_scanCancelled) break;
-        final batch = entries.sublist(
-          start,
-          math.min(start + batchSize, entries.length),
-        );
-        final results = await Isolate.run(
-          () => _hashBatch(batch.map((e) => e.path).toList()),
-        );
-        for (var i = 0; i < batch.length; i++) {
-          final hash = results[i];
-          if (hash != null) {
-            byHash.putIfAbsent(hash, () => []).add(batch[i].id);
-          }
+      final counts = <int, int>{};
+      for (final e in entries) {
+        counts[e.size] = (counts[e.size] ?? 0) + 1;
+      }
+      final candidates = entries.where((e) => counts[e.size]! > 1).toList();
+      for (var i = 0; i < candidates.length && !_scanCancelled; i++) {
+        final e = candidates[i];
+        try {
+          final file = await e.asset.loadFile();
+          if (_scanCancelled) break;
+          if (file == null) continue;
+          final hash = await sha256.bind(file.openRead()).first;
+          byHash.putIfAbsent(hash.toString(), () => []).add(e.id);
+        } on PlatformException {
+          continue;
+        } on FileSystemException {
+          continue;
         }
-        hashed += batch.length;
-        scanProgress = 0.1 + 0.9 * (hashed / entries.length);
-        scanStatus = 'Hashing $hashed of ${entries.length} photos…';
-        notifyListeners();
-        // Tiny breather between batches so the UI thread stays free.
-        await Future.delayed(const Duration(milliseconds: 10));
+        if (i % 20 == 0) {
+          scanProgress = .1 + .9 * (i + 1) / candidates.length;
+          scanStatus =
+              'Checking matching sizes · ${i + 1} of ${candidates.length}';
+          notifyListeners();
+        }
       }
       _finalizeScan(byHash, byDims);
       if (_scanCancelled) {
-        scanStatus = 'Stopped — partial results '
+        scanStatus =
+            'Stopped — partial results '
             '(${duplicateGroups.length} duplicate groups so far)';
       } else {
         scanStatus =
@@ -940,19 +1352,21 @@ class GalleryProvider extends ChangeNotifier {
         MossLog().log(
           'scan',
           'Scan stopped by user — partial results: '
-          '${duplicateGroups.length} duplicate groups so far',
+              '${duplicateGroups.length} duplicate groups so far',
         );
-      } else {
+      } else if (!scanStatus.startsWith("Scan failed:")) {
         MossLog().log(
           'scan',
           'Scan finished: ${duplicateGroups.length} duplicate groups, '
-          '${similarIds.length} similar, ${blurryIds.length} possibly blurry',
+              '${similarIds.length} similar, ${blurryIds.length} possibly blurry',
         );
-        unawaited(MossNotifications().showScanComplete(
-          groups: duplicateGroups.length,
-          similar: similarIds.length,
-          blurry: blurryIds.length,
-        ));
+        unawaited(
+          MossNotifications().showScanComplete(
+            groups: duplicateGroups.length,
+            similar: similarIds.length,
+            blurry: blurryIds.length,
+          ),
+        );
       }
       notifyListeners();
     }
@@ -978,16 +1392,12 @@ class GalleryProvider extends ChangeNotifier {
     }
     for (final group in byDims.values) {
       if (group.length < 2) continue;
-      for (var x = 0; x < group.length; x++) {
-        for (var y = x + 1; y < group.length; y++) {
-          final s1 = group[x].$2;
-          final s2 = group[y].$2;
-          if (s1 == 0 || s2 == 0) continue;
-          final ratio = s1 > s2 ? s1 / s2 : s2 / s1;
-          if (ratio <= 1.15) {
-            similarIds.add(group[x].$1);
-            similarIds.add(group[y].$1);
-          }
+      group.sort((a, b) => a.$2.compareTo(b.$2));
+      // Each item only needs one match, so its nearest neighbours suffice.
+      for (var i = 1; i < group.length; i++) {
+        final a = group[i - 1], b = group[i];
+        if (a.$2 > 0 && b.$2 / a.$2 <= 1.15) {
+          similarIds.addAll([a.$1, b.$1]);
         }
       }
     }
@@ -996,6 +1406,9 @@ class GalleryProvider extends ChangeNotifier {
   }
 
   AssetEntity? byId(String id) {
+    for (final a in timeline?.resident ?? const <AssetEntity>[]) {
+      if (a.id == id) return a;
+    }
     for (final a in assets) {
       if (a.id == id) return a;
     }
@@ -1004,7 +1417,10 @@ class GalleryProvider extends ChangeNotifier {
 
   // ----- trash -----
 
-  Future<bool> moveToTrash(AssetEntity asset) async {
+  Future<bool> moveToTrash(AssetEntity asset) async =>
+      await moveManyToTrash([asset]) == 1;
+  Future<bool> _legacyTrash(AssetEntity asset) async {
+    if (Vault.blocked.contains('trash')) return false;
     File? file;
     try {
       file = await asset.loadFile();
@@ -1018,24 +1434,19 @@ class GalleryProvider extends ChangeNotifier {
     } catch (_) {}
     final dir = await _trashDir();
     final ext = _extensionOf(asset.title ?? 'photo.jpg');
-    final dest = File('${dir.path}/${asset.id}$ext');
+    final dest = File(
+      '${dir.path}/${asset.id}_${DateTime.now().microsecondsSinceEpoch}$ext',
+    );
     try {
       await file.copy(dest.path);
+      if (await dest.length() != await file.length()) return false;
     } catch (_) {
       return false;
     }
-    final deleted = await PhotoManager.editor.deleteWithIds([asset.id]);
-    if (deleted.isEmpty) {
-      await dest.delete().catchError((_) => dest);
-      return false;
-    }
-    assets.removeWhere((a) => a.id == asset.id);
-    favourites.remove(asset.id);
-    selected.remove(asset.id);
     trash.insert(
       0,
       TrashItem(
-        id: asset.id,
+        id: dest.uri.pathSegments.last,
         title: asset.title ?? 'Photo',
         isVideo: asset.type == AssetType.video,
         deletedAt: DateTime.now(),
@@ -1043,67 +1454,98 @@ class GalleryProvider extends ChangeNotifier {
         width: asset.width,
         height: asset.height,
         size: size,
-        dateTakenMs:
-            asset.createDateTime.millisecondsSinceEpoch,
+        dateTakenMs: asset.createDateTime.millisecondsSinceEpoch,
       ),
     );
     await _saveTrash();
+    List<String> deleted;
+    try {
+      deleted = await PhotoManager.editor.deleteWithIds([asset.id]);
+    } catch (_) {
+      notifyListeners();
+      return false;
+    }
+    if (!deleted.contains(asset.id)) {
+      trash.removeWhere((t) => t.filePath == dest.path);
+      await _saveTrash();
+      await dest.delete().catchError((_) => dest);
+      return false;
+    }
+    assets.removeWhere((a) => a.id == asset.id);
+    _albumsSummary = null;
+    favourites.remove(asset.id);
+    selected.remove(asset.id);
+    _pinned.remove(asset.id);
+    await _saveFavourites();
     notifyListeners();
     return true;
   }
 
-  Future<void> moveManyToTrash(List<AssetEntity> items) async {
-    for (final a in items) {
-      await moveToTrash(a);
+  Future<int> moveManyToTrash(List<AssetEntity> items) async {
+    if (items.isEmpty) return 0;
+    if (Platform.isAndroid &&
+        int.parse(await PhotoManager.systemVersion()) >= 30) {
+      final Set<String> ids;
+      try {
+        ids = (await PhotoManager.editor.android.moveToTrash(items)).toSet();
+      } catch (_) {
+        return 0;
+      }
+      await _removed(ids);
+      return ids.length;
     }
-    selected.clear();
-    notifyListeners();
-  }
-
-  /// Permanently deletes the originals (no trash copy) — used from the
-  /// duplicates screen after the user picks which copies to keep.
-  Future<int> deletePermanently(List<AssetEntity> items) async {
     var count = 0;
     for (final a in items) {
-      try {
-        final deleted =
-            await PhotoManager.editor.deleteWithIds([a.id]);
-        if (deleted.isNotEmpty) count++;
-      } catch (_) {}
-      assets.removeWhere((x) => x.id == a.id);
-      favourites.remove(a.id);
-      selected.remove(a.id);
+      if (await _legacyTrash(a)) count++;
     }
-    notifyListeners();
+    if (count > 0) scheduleRefresh();
     return count;
+  }
+
+  Future<Set<String>> _deleteBatch(List<AssetEntity> items) async {
+    if (items.isEmpty) return {};
+    final ids = items.map((a) => a.id).toSet();
+    final deleted = await PhotoManager.editor.deleteWithIds(ids.toList());
+    return ids.intersection(deleted.toSet());
+  }
+
+  Future<int> deletePermanently(List<AssetEntity> items) async {
+    try {
+      final ids = await _deleteBatch(items);
+      await _removed(ids);
+      return ids.length;
+    } catch (_) {
+      return 0;
+    }
   }
 
   Future<bool> restoreFromTrash(TrashItem item) async {
     final f = File(item.filePath);
     if (!await f.exists()) return false;
     try {
+      late AssetEntity saved;
       if (item.isVideo) {
-        await PhotoManager.editor.saveVideo(
+        saved = await PhotoManager.editor.saveVideo(
           f,
           title: item.title,
-          creationDate:
-              DateTime.fromMillisecondsSinceEpoch(item.dateTakenMs),
+          creationDate: DateTime.fromMillisecondsSinceEpoch(item.dateTakenMs),
         );
       } else {
-        await PhotoManager.editor.saveImageWithPath(
+        saved = await PhotoManager.editor.saveImageWithPath(
           f.path,
           title: item.title,
-          creationDate:
-              DateTime.fromMillisecondsSinceEpoch(item.dateTakenMs),
+          creationDate: DateTime.fromMillisecondsSinceEpoch(item.dateTakenMs),
         );
       }
+      if (!await _verified(f, saved)) return false;
+      _added(saved);
     } catch (_) {
       return false;
     }
     await f.delete().catchError((_) => f);
     trash.removeWhere((t) => t.id == item.id);
     await _saveTrash();
-    await loadLibrary();
+    notifyListeners();
     return true;
   }
 
@@ -1135,82 +1577,208 @@ class GalleryProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool verifyPin(String pin) => _pinHash == _pinHashOf(pin);
+  int _misses = 0;
+  final Stopwatch _pinClock = Stopwatch()..start();
+  int _retryAfter = 0;
+  bool verifyPin(String pin) {
+    if (_pinClock.elapsedMilliseconds < _retryAfter) return false;
+    if (_pinHash == _pinHashOf(pin)) {
+      _misses = 0;
+      return true;
+    }
+    if (++_misses >= 5) {
+      _retryAfter = _pinClock.elapsedMilliseconds + 30000;
+      _misses = 0;
+    }
+    return false;
+  }
 
-  Future<bool> lockAsset(AssetEntity asset) async {
-    File? file;
+  Future<bool> lockAsset(AssetEntity asset) async =>
+      await lockMany([asset]) == 1;
+  bool _locking = false;
+  Future<int> lockMany(List<AssetEntity> items) async {
+    if (_locking ||
+        !hasPin ||
+        Vault.blocked.contains('locked') ||
+        items.isEmpty)
+      return 0;
+    _locking = true;
+    final staged = <String, LockedItem>{};
+    bool indexed = false;
+    Future<void> discard(Iterable<LockedItem> entries) async {
+      for (final entry in entries) {
+        final f = File(entry.filePath);
+        await f.delete().catchError((_) => f);
+      }
+    }
+
     try {
-      file = await asset.loadFile();
+      final dir = await _lockedDir();
+      for (final asset in items) {
+        if (staged.containsKey(asset.id)) continue;
+        final file = await asset.loadFile();
+        if (file == null) throw StateError('Missing original');
+        final size = await file.length();
+        final ext = _extensionOf(asset.title ?? 'photo.jpg');
+        final dest = File(
+          '${dir.path}/${asset.id}_${DateTime.now().microsecondsSinceEpoch}$ext.moss',
+        );
+        // Native seal authenticates the complete stream and verifies its length.
+        await Vault.seal(file, dest);
+        staged[asset.id] = LockedItem(
+          id: dest.uri.pathSegments.last,
+          title: asset.title ?? 'Photo',
+          isVideo: asset.type == AssetType.video,
+          lockedAt: DateTime.now(),
+          filePath: dest.path,
+          width: asset.width,
+          height: asset.height,
+          size: size,
+          dateTakenMs: asset.createDateTime.millisecondsSinceEpoch,
+        );
+      }
+      locked.insertAll(0, staged.values);
+      await _saveLocked();
+      indexed = true;
+      final ids = await _deleteBatch(items);
+      final cancelled = staged.entries
+          .where((e) => !ids.contains(e.key))
+          .map((e) => e.value)
+          .toSet();
+      if (cancelled.isNotEmpty) {
+        locked.removeWhere(cancelled.contains);
+        await _saveLocked();
+        await discard(cancelled);
+      }
+      for (final id in ids) {
+        notes.remove(id);
+      }
+      if (ids.isNotEmpty) await _saveNotes();
+      await _removed(ids);
+      return ids.length;
     } catch (_) {
-      return false;
+      // After a platform error, deletion status is unknown. Keep indexed copies.
+      if (!indexed) {
+        locked.removeWhere(staged.values.contains);
+        await discard(staged.values);
+      }
+      return 0;
+    } finally {
+      _locking = false;
+      notifyListeners();
     }
-    if (file == null) return false;
-    final dir = await _lockedDir();
-    final ext = _extensionOf(asset.title ?? 'photo.jpg');
-    final dest = File('${dir.path}/${asset.id}$ext');
-    try {
-      await file.copy(dest.path);
-    } catch (_) {
-      return false;
-    }
-    final deleted = await PhotoManager.editor.deleteWithIds([asset.id]);
-    if (deleted.isEmpty) {
-      await dest.delete().catchError((_) => dest);
-      return false;
-    }
-    int size = sizes[asset.id] ?? 0;
-    try {
-      size = await file.length();
-    } catch (_) {}
-    assets.removeWhere((a) => a.id == asset.id);
-    favourites.remove(asset.id);
-    selected.remove(asset.id);
+  }
+
+  Future<void> privateAlbum(LockedItem item, String name) async {
+    final i = locked.indexOf(item);
+    if (i < 0) return;
+    locked[i] = LockedItem.fromJson({...item.toJson(), 'album': name});
+    await _saveLocked();
+    notifyListeners();
+  }
+
+  Future<void> capturePrivate(File src) async {
+    final id = DateTime.now().microsecondsSinceEpoch.toString();
+    final out = File('${(await _lockedDir()).path}/$id.jpg.moss');
+    await Vault.seal(src, out);
+    final now = DateTime.now();
     locked.insert(
       0,
       LockedItem(
-        id: asset.id,
-        title: asset.title ?? 'Photo',
-        isVideo: asset.type == AssetType.video,
-        lockedAt: DateTime.now(),
-        filePath: dest.path,
-        width: asset.width,
-        height: asset.height,
-        size: size,
-        dateTakenMs:
-            asset.createDateTime.millisecondsSinceEpoch,
+        id: id,
+        title: 'Moss_$id.jpg',
+        isVideo: false,
+        lockedAt: now,
+        filePath: out.path,
+        width: 0,
+        height: 0,
+        size: await src.length(),
+        dateTakenMs: now.millisecondsSinceEpoch,
       ),
     );
     await _saveLocked();
     notifyListeners();
-    return true;
+  }
+
+  Future<void> migrateLegacy() async {
+    for (final item in locked.toList()) {
+      if (item.filePath.endsWith('.moss')) continue;
+      final src = File(item.filePath), out = File('${item.filePath}.moss');
+      await Vault.seal(src, out);
+      final index = locked.indexOf(item);
+      if (index < 0) continue;
+      locked[index] = LockedItem.fromJson({
+        ...item.toJson(),
+        'filePath': out.path,
+      });
+      await _saveLocked();
+      await src.delete();
+      notifyListeners();
+    }
+  }
+
+  Future<void> restoreArchive(String path, String password) async {
+    final dir = await (await _lockedDir()).createTemp('transfer');
+    late List<LockedItem> imported;
+    try {
+      final raw = await Vault.channel.invokeMethod<String>('restore', {
+        'path': path,
+        'out': dir.path,
+        'password': password,
+      });
+      final entries = jsonDecode(raw!) as List;
+      imported = [
+        for (var i = 0; i < entries.length; i++)
+          LockedItem.fromJson({
+            ...entries[i] as Map<String, dynamic>,
+            'filePath': '${dir.path}/$i.moss',
+            'id': '${dir.path}/$i',
+            'title': (entries[i]['title'] as String)
+                .split(RegExp(r'[/\\]'))
+                .last,
+          }),
+      ];
+    } catch (_) {
+      await dir.delete(recursive: true);
+      rethrow;
+    }
+    locked.addAll(imported);
+    await _saveLocked();
+    notifyListeners();
   }
 
   Future<bool> unlockAsset(LockedItem item) async {
-    final f = File(item.filePath);
-    if (!await f.exists()) return false;
+    final original = File(item.filePath);
+    if (!await original.exists()) return false;
+    File? temp;
     try {
+      final f = await Vault.open(original);
+      if (f.path != original.path) temp = f;
+      late AssetEntity saved;
       if (item.isVideo) {
-        await PhotoManager.editor.saveVideo(
+        saved = await PhotoManager.editor.saveVideo(
           f,
           title: item.title,
-          creationDate:
-              DateTime.fromMillisecondsSinceEpoch(item.dateTakenMs),
+          creationDate: DateTime.fromMillisecondsSinceEpoch(item.dateTakenMs),
         );
       } else {
-        await PhotoManager.editor.saveImageWithPath(
+        saved = await PhotoManager.editor.saveImageWithPath(
           f.path,
           title: item.title,
-          creationDate:
-              DateTime.fromMillisecondsSinceEpoch(item.dateTakenMs),
+          creationDate: DateTime.fromMillisecondsSinceEpoch(item.dateTakenMs),
         );
       }
+      if (!await _verified(f, saved)) return false;
+      _added(saved);
     } catch (_) {
       return false;
+    } finally {
+      await temp?.delete();
     }
-    await f.delete().catchError((_) => f);
+    await original.delete().catchError((_) => original);
     locked.removeWhere((t) => t.id == item.id);
     await _saveLocked();
-    await loadLibrary();
+    notifyListeners();
     return true;
   }
 
@@ -1225,22 +1793,22 @@ class GalleryProvider extends ChangeNotifier {
 
   void setSort(SortMode s) {
     sort = s;
-    notifyListeners();
-    if (s == SortMode.sizeLarge) {
+    _updateQuery();
+    if (timeline == null && s == SortMode.sizeLarge) {
       unawaited(ensureSizes());
     }
   }
 
   void setChip(MossFilter c) {
     chip = c;
-    notifyListeners();
+    _updateQuery();
   }
 
   void setMonthFilter(int? year, int? month) {
     filterYear = year;
     filterMonth = month;
     filterDay = null;
-    notifyListeners();
+    _updateQuery();
   }
 
   void setDayFilter(DateTime? day) {
@@ -1253,13 +1821,13 @@ class GalleryProvider extends ChangeNotifier {
       filterMonth = day.month;
       filterDay = day.day;
     }
-    notifyListeners();
+    _updateQuery();
   }
 
   void setMinSize(int? bytes) {
     minSizeBytes = bytes;
-    notifyListeners();
-    if (bytes != null) unawaited(ensureSizes());
+    _updateQuery();
+    if (timeline == null && bytes != null) unawaited(ensureSizes());
   }
 
   void clearFilters() {
@@ -1268,7 +1836,7 @@ class GalleryProvider extends ChangeNotifier {
     filterDay = null;
     minSizeBytes = null;
     chip = MossFilter.all;
-    notifyListeners();
+    _updateQuery();
   }
 
   bool get hasActiveFilters =>
@@ -1279,7 +1847,12 @@ class GalleryProvider extends ChangeNotifier {
       minSizeBytes != null;
 
   void setColumns(int c) {
-    columns = c.clamp(2, 6);
+    columns = c.clamp(3, 7);
+    unawaited(
+      SharedPreferences.getInstance().then(
+        (p) => p.setInt('moss_columns', columns),
+      ),
+    );
     notifyListeners();
   }
 
@@ -1297,30 +1870,63 @@ class GalleryProvider extends ChangeNotifier {
     await prefs.setString('moss_folder_view', v.name);
   }
 
-  void toggleSelect(String id) {
+  Map<String, AssetEntity> get _pinned => selection.pinned;
+  void selectRange(Iterable<AssetEntity> range, {bool remove = false}) {
+    for (final a in range) {
+      if (remove) {
+        selected.remove(a.id);
+        _pinned.remove(a.id);
+      } else {
+        selected.add(a.id);
+        _pinned[a.id] = a;
+      }
+    }
+    notifyListeners();
+  }
+
+  void toggleSelect(String id, [AssetEntity? item]) {
     if (selected.contains(id)) {
       selected.remove(id);
+      _pinned.remove(id);
     } else {
       selected.add(id);
+      final entity = item ?? byId(id);
+      if (entity != null) _pinned[id] = entity;
     }
     notifyListeners();
   }
 
   void clearSelection() {
+    _pinned.clear();
     selected.clear();
     notifyListeners();
   }
 
-  List<AssetEntity> get selectedAssets =>
-      assets.where((a) => selected.contains(a.id)).toList();
+  List<AssetEntity> get selectedAssets => [
+    for (final id in selected)
+      if ((_pinned[id] ?? byId(id)) case final a?) a,
+  ];
+
+  bool get hasIndexedText =>
+      notes.values.any((fields) => (fields['index'] ?? []).any((v) => v.trim().isNotEmpty));
 
   /// Search by name, folder, type word, or date ("2026-10", "Oct 2026").
   List<AssetEntity> search(String query) {
     final q = query.trim().toLowerCase();
     if (q.isEmpty) return [];
     final monthNames = [
-      'january', 'february', 'march', 'april', 'may', 'june',
-      'july', 'august', 'september', 'october', 'november', 'december',
+      'january',
+      'february',
+      'march',
+      'april',
+      'may',
+      'june',
+      'july',
+      'august',
+      'september',
+      'october',
+      'november',
+      'december',
     ];
     int? qYear;
     int? qMonth;
@@ -1339,6 +1945,8 @@ class GalleryProvider extends ChangeNotifier {
       }
     }
     return assets.where((a) {
+      final memo = notes[a.id]?.values.expand((v) => v).join(' ').toLowerCase();
+      if (memo != null && q.split(' ').every(memo.contains)) return true;
       final title = (a.title ?? '').toLowerCase();
       final folder = folderOf(a).toLowerCase();
       if (title.contains(q) || folder.contains(q)) return true;
@@ -1376,16 +1984,36 @@ class GalleryProvider extends ChangeNotifier {
 
   static String formatDate(DateTime d) {
     const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
     ];
     return '${d.day} ${months[d.month - 1]} ${d.year}';
   }
 
   static String formatMonthYear(int year, int month) {
     const months = [
-      'January', 'February', 'March', 'April', 'May', 'June',
-      'July', 'August', 'September', 'October', 'November', 'December',
+      'January',
+      'February',
+      'March',
+      'April',
+      'May',
+      'June',
+      'July',
+      'August',
+      'September',
+      'October',
+      'November',
+      'December',
     ];
     return '${months[month - 1]} $year';
   }
@@ -1403,27 +2031,30 @@ class GalleryProvider extends ChangeNotifier {
 class _ScanEntry {
   const _ScanEntry({
     required this.id,
-    required this.path,
+    required this.asset,
     required this.size,
     required this.dims,
   });
 
   final String id;
-  final String path;
+  final AssetEntity asset;
   final int size;
   final String dims;
 }
 
-/// Runs inside an isolate ([Isolate.run]): SHA-256 each file in [paths].
-/// Returns the hex hash per path, or null when a file cannot be read.
-/// Top-level so it can cross the isolate boundary.
-List<String?> _hashBatch(List<String> paths) {
-  return paths.map((p) {
-    try {
-      final bytes = File(p).readAsBytesSync();
-      return sha256.convert(bytes).toString();
-    } catch (_) {
-      return null;
-    }
-  }).toList();
+// Secondary tools request their catalog explicitly. Decode platform responses
+// in a worker and release the catalog when returning to the paged timeline.
+Future<List<AssetEntity>> _catalog(RootIsolateToken token) async {
+  BackgroundIsolateBinaryMessenger.ensureInitialized(token);
+  final count = await PhotoManager.getAssetCount();
+  final result = <AssetEntity>[];
+  for (int i = 0; i < count; i += 512) {
+    result.addAll(
+      await PhotoManager.getAssetListRange(
+        start: i,
+        end: math.min(i + 512, count),
+      ),
+    );
+  }
+  return result;
 }

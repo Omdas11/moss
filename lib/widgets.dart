@@ -1,8 +1,11 @@
+import 'screens/workbench.dart';
+
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
-import 'package:photo_manager_image_provider/photo_manager_image_provider.dart';
+
+import 'services/thumbnail.dart';
 
 import 'package:provider/provider.dart';
 
@@ -25,11 +28,10 @@ Future<T?> pushMoss<T>(BuildContext context, Widget page) {
         return FadeTransition(
           opacity: curved,
           child: SlideTransition(
-            position:
-                Tween<Offset>(
-                  begin: const Offset(0, 0.04),
-                  end: Offset.zero,
-                ).animate(curved),
+            position: Tween<Offset>(
+              begin: const Offset(0, 0.04),
+              end: Offset.zero,
+            ).animate(curved),
             child: child,
           ),
         );
@@ -48,10 +50,7 @@ class MossLogo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return CustomPaint(
-      size: Size.square(size),
-      painter: _MossLogoPainter(),
-    );
+    return CustomPaint(size: Size.square(size), painter: _MossLogoPainter());
   }
 }
 
@@ -107,11 +106,7 @@ class _MossLogoPainter extends CustomPainter {
       canvas.translate(cx, cy);
       canvas.rotate(angle);
       canvas.drawOval(
-        Rect.fromCenter(
-          center: Offset.zero,
-          width: w * 0.13,
-          height: h * 0.26,
-        ),
+        Rect.fromCenter(center: Offset.zero, width: w * 0.13, height: h * 0.26),
         fill(color),
       );
       canvas.restore();
@@ -127,7 +122,7 @@ class _MossLogoPainter extends CustomPainter {
 
 /// A grid thumbnail. No per-photo share button (removed in v1.1): sharing
 /// lives in multi-select and the viewer's overflow menu only.
-/// Thumbnails fade in on load; the selection checkmark animates.
+/// Decoded tiles paint immediately. Selection checkmarks animate.
 class AssetThumb extends StatelessWidget {
   const AssetThumb({
     super.key,
@@ -137,7 +132,7 @@ class AssetThumb extends StatelessWidget {
     this.onTap,
     this.onLongPress,
     this.isFavourite = false,
-    this.borderRadius = 18,
+    this.borderRadius = 0,
   });
 
   final AssetEntity asset;
@@ -151,48 +146,44 @@ class AssetThumb extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return GestureDetector(
-      onTap: onTap,
-      onLongPress: onLongPress,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(borderRadius),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Container(color: scheme.surfaceContainerHighest),
-            Image(
-              image: AssetEntityImageProvider(
-                asset,
-                isOriginal: false,
-                thumbnailSize: ThumbnailSize.square(300),
-              ),
-              fit: BoxFit.cover,
-              frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-                if (wasSynchronouslyLoaded) return child;
-                return AnimatedOpacity(
-                  opacity: frame == null ? 0 : 1,
-                  duration: const Duration(milliseconds: 250),
-                  child: child,
-                );
-              },
-              errorBuilder: (context, error, stackTrace) => Container(
-                color: scheme.surfaceContainerHighest,
-                child: const Icon(Icons.broken_image),
-              ),
-            ),
-            if (asset.type == AssetType.video)
-              Positioned(
-                left: 4,
-                bottom: 4,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.black54,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
+    // The common timeline cell paints just the image. Avoid a per-tile
+    // material, clip, background and overlay stack on a fast fling.
+    Widget tile = LayoutBuilder(
+      builder: (context, constraints) => Image(
+        image: GridThumbnail(
+          asset,
+          thumbnailBucket(
+            constraints.maxWidth * MediaQuery.devicePixelRatioOf(context),
+          ),
+        ),
+        fit: BoxFit.cover,
+        filterQuality: FilterQuality.low,
+        excludeFromSemantics: true,
+        frameBuilder: _thumbnailFrame,
+        errorBuilder: (_, _, _) => ColoredBox(
+          color: scheme.surfaceContainerHighest,
+          child: const Icon(Icons.broken_image),
+        ),
+      ),
+    );
+    if (asset.type == AssetType.video || selected || isFavourite) {
+      tile = Stack(
+        fit: StackFit.expand,
+        children: [
+          tile,
+          if (asset.type == AssetType.video)
+            Positioned(
+              right: 4,
+              left: 4,
+              bottom: 4,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.black54,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -213,38 +204,54 @@ class AssetThumb extends StatelessWidget {
                   ),
                 ),
               ),
-            if (isFavourite)
-              const Positioned(
-                left: 4,
-                top: 4,
-                child: Icon(Icons.favorite, size: 16, color: Colors.red),
-              ),
-            if (selected)
-              Container(
-                color: scheme.primary.withValues(alpha: 0.35),
-                child: Align(
-                  alignment: Alignment.topRight,
-                  child: Padding(
-                    padding: const EdgeInsets.all(6),
-                    child: AnimatedScale(
-                      scale: selected ? 1 : 0,
-                      duration: const Duration(milliseconds: 180),
-                      curve: Curves.easeOutBack,
-                      child: CircleAvatar(
-                        radius: 12,
-                        backgroundColor: scheme.primary,
-                        child: const Icon(
-                          Icons.check,
-                          size: 16,
-                          color: Colors.white,
-                        ),
+            ),
+          if (isFavourite)
+            const Positioned(
+              left: 4,
+              top: 4,
+              child: Icon(Icons.favorite, size: 16, color: Colors.red),
+            ),
+          if (selected)
+            Container(
+              color: scheme.primary.withValues(alpha: 0.35),
+              child: Align(
+                alignment: Alignment.topRight,
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: AnimatedScale(
+                    scale: selected ? 1 : 0,
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOutBack,
+                    child: CircleAvatar(
+                      radius: 12,
+                      backgroundColor: scheme.primary,
+                      child: const Icon(
+                        Icons.check,
+                        size: 16,
+                        color: Colors.white,
                       ),
                     ),
                   ),
                 ),
               ),
-          ],
-        ),
+            ),
+        ],
+      );
+    }
+    return Semantics(
+      label:
+          '${asset.type == AssetType.video ? "Video" : "Photo"}, ${asset.title ?? GalleryProvider.formatDate(asset.createDateTime)}',
+      selected: selected,
+      button: true,
+      child: GestureDetector(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: borderRadius == 0
+            ? tile
+            : ClipRRect(
+                borderRadius: BorderRadius.circular(borderRadius),
+                child: tile,
+              ),
       ),
     );
   }
@@ -258,7 +265,7 @@ class AssetThumb extends StatelessWidget {
 
 /// Soft grey rounded tile shown while the first page of photos loads.
 class SkeletonTile extends StatelessWidget {
-  const SkeletonTile({super.key, this.borderRadius = 18});
+  const SkeletonTile({super.key, this.borderRadius = 0});
 
   final double borderRadius;
 
@@ -289,28 +296,26 @@ class AssetListRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final gallery = context.watch<GalleryProvider>();
     final scheme = Theme.of(context).colorScheme;
-    final size = gallery.sizes[asset.id];
+    final size = context.select<GalleryProvider, int?>(
+      (g) => g.sizes[asset.id],
+    );
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: ListTile(
         onTap: onTap,
         onLongPress: onLongPress,
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 12,
-          vertical: 4,
-        ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         leading: ClipRRect(
           borderRadius: BorderRadius.circular(12),
           child: SizedBox(
             width: 56,
             height: 56,
             child: Image(
-              image: AssetEntityImageProvider(
+              frameBuilder: _thumbnailFrame,
+              image: GridThumbnail(
                 asset,
-                isOriginal: false,
-                thumbnailSize: ThumbnailSize.square(160),
+                thumbnailBucket(56 * MediaQuery.devicePixelRatioOf(context)),
               ),
               fit: BoxFit.cover,
               errorBuilder: (context, error, stackTrace) => Container(
@@ -356,62 +361,120 @@ class SelectionActionBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final gallery = context.watch<GalleryProvider>();
     final scheme = Theme.of(context).colorScheme;
-    final count = gallery.selected.length;
-    return Container(
-      color: scheme.secondaryContainer,
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-      child: Row(
-        children: [
-          IconButton(
-            icon: const Icon(Icons.close),
-            tooltip: 'Clear selection',
-            onPressed: gallery.clearSelection,
-          ),
-          Text(
-            '$count selected',
-            style: const TextStyle(fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(width: 4),
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  _Action(
-                    icon: Icons.copy,
-                    label: 'Copy',
-                    onTap: () => _copyMove(context, gallery, move: false),
-                  ),
-                  _Action(
-                    icon: Icons.drive_file_move,
-                    label: 'Move',
-                    onTap: () => _copyMove(context, gallery, move: true),
-                  ),
-                  _Action(
-                    icon: Icons.delete,
-                    label: 'Delete',
-                    onTap: () => _trashSelection(context, gallery),
-                  ),
-                  _Action(
-                    icon: Icons.favorite,
-                    label: 'Favourite',
-                    onTap: () => _favouriteSelection(context, gallery),
-                  ),
-                  _Action(
-                    icon: Icons.lock,
-                    label: 'Lock',
-                    onTap: () => _lockSelection(context, gallery),
-                  ),
-                  _Action(
-                    icon: Icons.share,
-                    label: 'Share',
-                    onTap: () => _shareSelection(context, gallery),
-                  ),
-                ],
+    return Material(
+      color: scheme.surfaceContainer,
+      child: SafeArea(
+        top: false,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: _Action(
+                icon: Icons.ios_share_rounded,
+                label: 'Share',
+                onTap: () => _shareSelection(context, gallery),
               ),
             ),
+            Expanded(
+              child: _Action(
+                icon: Icons.delete_outline_rounded,
+                label: 'Delete',
+                onTap: () => _trashSelection(context, gallery),
+              ),
+            ),
+            Expanded(
+              child: _Action(
+                icon: Icons.drive_file_move_outlined,
+                label: 'Move',
+                onTap: () => _copyMove(context, gallery, move: true),
+              ),
+            ),
+            Expanded(
+              child: _Action(
+                icon: Icons.lock_outline_rounded,
+                label: 'Lock',
+                onTap: () => _lockSelection(context, gallery),
+              ),
+            ),
+            Expanded(
+              child: _Action(
+                icon: Icons.more_horiz,
+                label: 'More',
+                onTap: () => _showMoreSheet(context, gallery),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+
+  /// Selection "More" sheet (Phase 3): one level only, grouped
+  /// Organise / Create / Private with icons, showing only actions
+  /// valid for the current selection. The old More > Tools flat
+  /// list is gone.
+  void _showMoreSheet(BuildContext context, GalleryProvider gallery) {
+    final items = gallery.selectedAssets;
+    final tools = selectionTools(items);
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheet) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final group in ['Organise', 'Create', 'Private']) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                  child: Text(
+                    group,
+                    style: Theme.of(sheet).textTheme.titleSmall,
+                  ),
+                ),
+                if (group == 'Organise') ...[
+                  ListTile(
+                    leading: const Icon(Icons.copy),
+                    title: const Text('Copy'),
+                    onTap: () {
+                      Navigator.pop(sheet);
+                      _copyMove(context, gallery, move: false);
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.favorite_border),
+                    title: const Text('Favourite'),
+                    onTap: () {
+                      Navigator.pop(sheet);
+                      _favouriteSelection(context, gallery);
+                    },
+                  ),
+                ],
+                for (final tool in tools.where((t) => t.group == group))
+                  ListTile(
+                    leading: Icon(tool.icon),
+                    title: Text(tool.action),
+                    onTap: () {
+                      Navigator.pop(sheet);
+                      runSelectionTool(context, tool.action, items);
+                    },
+                  ),
+              ],
+              const Divider(),
+              ListTile(
+                leading: const Icon(Icons.close),
+                title: const Text('Clear selection'),
+                onTap: () {
+                  Navigator.pop(sheet);
+                  gallery.clearSelection();
+                },
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -421,6 +484,16 @@ class SelectionActionBar extends StatelessWidget {
     GalleryProvider gallery, {
     required bool move,
   }) async {
+    try {
+      await gallery.loadDestinations();
+    } on Exception {
+      if (context.mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Unable to read destination folders.')),
+        );
+      return;
+    }
+    if (!context.mounted) return;
     final dest = await showDestinationPicker(context, gallery);
     if (dest == null || !context.mounted) return;
     final items = gallery.selectedAssets;
@@ -453,11 +526,13 @@ class SelectionActionBar extends StatelessWidget {
     GalleryProvider gallery,
   ) async {
     final items = gallery.selectedAssets;
-    await gallery.moveManyToTrash(items);
+    final moved = await gallery.moveManyToTrash(items);
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('${items.length} moved to trash (30 days).'),
+          content: Text(
+            moved == 0 ? 'No items moved.' : '$moved moved to trash.',
+          ),
         ),
       );
     }
@@ -472,9 +547,8 @@ class SelectionActionBar extends StatelessWidget {
     }
     gallery.clearSelection();
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Added to favourites.')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Added to favourites.')));
     }
   }
 
@@ -484,22 +558,16 @@ class SelectionActionBar extends StatelessWidget {
   ) async {
     if (!gallery.hasPin) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Set a PIN in the Locked folder first.'),
-        ),
+        const SnackBar(content: Text('Set a PIN in the Locked folder first.')),
       );
       return;
     }
     final items = gallery.selectedAssets;
-    var count = 0;
-    for (final a in items) {
-      if (await gallery.lockAsset(a)) count++;
-    }
-    gallery.clearSelection();
+    final count = await gallery.lockMany(items);
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('$count moved to locked folder.')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('$count moved to locked folder.')));
     }
   }
 
@@ -520,11 +588,7 @@ class SelectionActionBar extends StatelessWidget {
 }
 
 class _Action extends StatelessWidget {
-  const _Action({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
+  const _Action({required this.icon, required this.label, required this.onTap});
 
   final IconData icon;
   final String label;
@@ -532,10 +596,23 @@ class _Action extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return IconButton(
-      icon: Icon(icon),
-      tooltip: label,
-      onPressed: onTap,
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon),
+            const SizedBox(height: 4),
+            Text(
+              label,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -574,9 +651,9 @@ Future<(String, bool)?> showDestinationPicker(
                   FilledButton(
                     onPressed: controller.text.trim().isEmpty
                         ? null
-                        : () => Navigator.of(ctx).pop(
-                              (controller.text.trim(), true),
-                            ),
+                        : () =>
+                              Navigator.of(ctx)
+                                  .pop((controller.text.trim(), true)),
                     child: const Text('Create new folder'),
                   ),
                   const SizedBox(height: 16),
@@ -608,8 +685,136 @@ Future<(String, bool)?> showDestinationPicker(
   );
 }
 
-/// AppBar button that cycles the theme mode (System → Light → Dark →
-/// AMOLED). The theme itself is picked in Profile.
+
+/// Home folder visibility picker (Phase 4 addition): Camera only,
+/// Selected folders, or All folders for the Photos grid. Folder names
+/// and counts come from the cached catalog; opening the sheet asks for
+/// the catalog if it is not loaded yet.
+Future<void> showHomeFoldersSheet(
+  BuildContext context,
+  GalleryProvider gallery,
+) {
+  gallery.needCatalog(true);
+  var mode = gallery.homeFolderMode;
+  final chosen = {...gallery.selectedHomeFolders};
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (sheet) => StatefulBuilder(
+      builder: (sheet, setState) {
+        final g = sheet.watch<GalleryProvider>();
+        final folders = g.catalogReady ? g.albumsSummary.folders : null;
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheet).height * .85,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 4, 20, 4),
+                  child: Text(
+                    'Home folders',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 20),
+                  child: Text(
+                    'Choose which folders appear on the Photos home grid. '
+                    'Albums, Search and Tools always show everything.',
+                  ),
+                ),
+                for (final m in HomeFolderMode.values)
+                  RadioListTile<HomeFolderMode>(
+                    value: m,
+                    groupValue: mode,
+                    title: Text(m.label),
+                    subtitle: Text(switch (m) {
+                      HomeFolderMode.camera =>
+                        'Default, like other gallery apps',
+                      HomeFolderMode.selected => 'Pick folders below',
+                      HomeFolderMode.all => 'Every folder on this device',
+                    }),
+                    onChanged: (v) => setState(() => mode = v!),
+                  ),
+                if (mode == HomeFolderMode.selected)
+                  Flexible(
+                    child: folders == null
+                        ? const Padding(
+                            padding: EdgeInsets.all(20),
+                            child: Row(
+                              children: [
+                                SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                ),
+                                SizedBox(width: 12),
+                                Text('Loading folders...'),
+                              ],
+                            ),
+                          )
+                        : ListView(
+                            shrinkWrap: true,
+                            children: [
+                              for (final f in folders)
+                                CheckboxListTile(
+                                  value: chosen.contains(f.key),
+                                  title: Text(f.key),
+                                  subtitle: Text('${f.value} items'),
+                                  onChanged: (v) => setState(() {
+                                    if (v == true) {
+                                      chosen.add(f.key);
+                                    } else {
+                                      chosen.remove(f.key);
+                                    }
+                                  }),
+                                ),
+                            ],
+                          ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                  child: Row(
+                    children: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(sheet),
+                        child: const Text('Cancel'),
+                      ),
+                      const Spacer(),
+                      FilledButton(
+                        onPressed:
+                            mode == HomeFolderMode.selected && chosen.isEmpty
+                            ? null
+                            : () async {
+                                await g.setHomeFolderMode(
+                                  mode,
+                                  selected: chosen,
+                                );
+                                if (sheet.mounted) Navigator.pop(sheet);
+                              },
+                        child: const Text('Apply'),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+  );
+}
+
+/// AppBar button that cycles the theme mode (System, Light, Dark).
+/// The theme itself is picked in Profile.
 class ThemeModeButton extends StatelessWidget {
   const ThemeModeButton({super.key});
 
@@ -621,10 +826,8 @@ class ThemeModeButton extends StatelessWidget {
         themeProvider.mode == MossThemeMode.light
             ? Icons.light_mode
             : themeProvider.mode == MossThemeMode.dark
-                ? Icons.dark_mode
-                : themeProvider.mode == MossThemeMode.amoled
-                    ? Icons.nightlight_round
-                    : Icons.brightness_auto,
+            ? Icons.dark_mode
+            : Icons.brightness_auto,
       ),
       tooltip: 'Theme: ${themeProvider.mode.label}',
       onPressed: () => themeProvider.cycle(),
@@ -688,4 +891,43 @@ class StatCard extends StatelessWidget {
       ),
     );
   }
+}
+
+Widget _thumbnailFrame(
+  BuildContext context,
+  Widget child,
+  int? frame,
+  bool sync,
+) {
+  if (frame == null)
+    return ColoredBox(
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+    );
+  final gallery = context.read<GalleryProvider>();
+  if (gallery.timingThumbnail) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!gallery.timingThumbnail ||
+          !context.mounted ||
+          !TickerMode.of(context))
+        return;
+      final box = context.findRenderObject();
+      if (box is RenderBox &&
+          box.hasSize &&
+          (box.localToGlobal(Offset.zero) & box.size).overlaps(
+            Offset.zero & MediaQuery.sizeOf(context),
+          )) {
+        gallery.thumbnailPainted();
+      }
+    });
+  }
+  if (sync ||
+      MediaQuery.disableAnimationsOf(context) ||
+      Scrollable.maybeOf(context)?.position.isScrollingNotifier.value == true)
+    return child;
+  return TweenAnimationBuilder<double>(
+    tween: Tween(begin: 0, end: 1),
+    duration: const Duration(milliseconds: 100),
+    builder: (_, value, child) => Opacity(opacity: value, child: child),
+    child: child,
+  );
 }

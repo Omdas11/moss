@@ -15,14 +15,17 @@ import '../widgets.dart';
 /// 16:9 collage maker: pick 2–6 photos, choose a layout, export one 16:9
 /// image to the gallery. Fully offline.
 class CollageScreen extends StatefulWidget {
-  const CollageScreen({super.key});
+  const CollageScreen({super.key, this.initial = const []});
+
+  /// Photos already picked in the Tools picker, if any.
+  final List<AssetEntity> initial;
 
   @override
   State<CollageScreen> createState() => _CollageScreenState();
 }
 
 class _CollageScreenState extends State<CollageScreen> {
-  final _picked = <AssetEntity>[];
+  late final _picked = <AssetEntity>[...widget.initial];
   final _files = <String, File>{};
   int _layout = 0; // 0 = 2 across, 1 = 1 big + 2 stacked, 2 = 2x2, 3 = 3x2
   final _boundaryKey = GlobalKey();
@@ -80,6 +83,16 @@ class _CollageScreenState extends State<CollageScreen> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    for (final a in widget.initial) {
+      _fileFor(a).then((_) {
+        if (mounted) setState(() {});
+      });
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final gallery = context.watch<GalleryProvider>();
     final photos = gallery.assets
@@ -104,6 +117,16 @@ class _CollageScreenState extends State<CollageScreen> {
       ),
       body: Column(
         children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Make a 16:9 collage from 2-6 photos. '
+                'Originals are not changed.',
+              ),
+            ),
+          ),
           // 16:9 preview canvas
           Padding(
             padding: const EdgeInsets.all(16),

@@ -1,15 +1,13 @@
+import 'profile_screen.dart';
+
 import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
-import 'package:photo_manager_image_provider/photo_manager_image_provider.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/gallery_provider.dart';
 import '../widgets.dart';
-import 'collage_screen.dart';
-import 'duplicates_screen.dart';
-import 'locked_screen.dart';
-import 'trash_screen.dart';
 import 'viewer_screen.dart';
+import 'workbench.dart';
 
 class AlbumsScreen extends StatelessWidget {
   const AlbumsScreen({super.key, required this.onGoToPhotos});
@@ -20,307 +18,403 @@ class AlbumsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final gallery = context.watch<GalleryProvider>();
     final scheme = Theme.of(context).colorScheme;
-    final photos = gallery.assets
-        .where((a) => a.type == AssetType.image)
-        .length;
-    final videos = gallery.assets
-        .where((a) => a.type == AssetType.video)
-        .length;
-    final screenshots = gallery.assets
-        .where((a) =>
-            (a.relativePath ?? '').toLowerCase().contains('screenshot') ||
-            (a.title ?? '').toLowerCase().contains('screenshot'))
-        .length;
+    // Counts, covers and grouping are cached in the provider and only
+    // recomputed when the catalog changes (Phase 1).
+    final summary = gallery.albumsSummary;
+    final videos = summary.videos;
+    final covers = summary.covers;
+    final folders = summary.folders;
+    final months = summary.months;
 
-    // Folders with counts.
-    final folderCounts = <String, int>{};
-    for (final a in gallery.assets) {
-      final f = gallery.folderOf(a);
-      folderCounts[f] = (folderCounts[f] ?? 0) + 1;
-    }
-    final folders = folderCounts.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-
-    // Months with counts.
-    final monthCounts = <(int, int), int>{};
-    for (final a in gallery.assets) {
-      final k = (a.createDateTime.year, a.createDateTime.month);
-      monthCounts[k] = (monthCounts[k] ?? 0) + 1;
-    }
-    final months = monthCounts.entries.toList()
-      ..sort((a, b) => b.key.$1 != a.key.$1
-          ? b.key.$1.compareTo(a.key.$1)
-          : b.key.$2.compareTo(a.key.$2));
-
+    final scale = MediaQuery.textScalerOf(context).scale(14);
     return Scaffold(
       appBar: AppBar(
         title: const Text('Albums'),
-        actions: const [ThemeModeButton()],
+        actions: [
+          IconButton(
+            tooltip: 'New album',
+            icon: const Icon(Icons.add),
+            onPressed: () => _newAlbum(context, gallery),
+          ),
+          const SettingsButton(),
+        ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 110),
-        children: [
-        Text(
-          'Smart albums',
-          style: Theme.of(context).textTheme.titleLarge,
-        ),
-        const SizedBox(height: 12),
-        GridView.count(
-          crossAxisCount: 2,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          mainAxisSpacing: 12,
-          crossAxisSpacing: 12,
-          childAspectRatio: 1.6,
-          children: [
-            _AlbumTile(
-              icon: Icons.photo,
-              label: 'All photos',
-              count: photos,
-              onTap: () {
-                gallery.setChip(MossFilter.photos);
-                onGoToPhotos();
-              },
+      body: CustomScrollView(
+        slivers: [
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SizedBox(height: 8),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final (type, icon, count) in [
+                          (
+                            MossFilter.favourites,
+                            Icons.favorite_rounded,
+                            gallery.favourites.length,
+                          ),
+                          (
+                            MossFilter.videos,
+                            Icons.play_circle_fill_rounded,
+                            videos,
+                          ),
+                        ])
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: Material(
+                              color: scheme.primaryContainer,
+                              borderRadius: BorderRadius.circular(18),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(18),
+                                onTap: () {
+                                  gallery.clearFilters();
+                                  gallery.setChip(type);
+                                  onGoToPhotos();
+                                },
+                                child: Container(
+                                  constraints: BoxConstraints(
+                                    minWidth:
+                                        (MediaQuery.sizeOf(context).width -
+                                            48) /
+                                        3,
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 14,
+                                  ),
+                                  child: Column(
+                                    children: [
+                                      Icon(
+                                        icon,
+                                        color: scheme.onPrimaryContainer,
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        type.label,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelLarge
+                                            ?.copyWith(
+                                              color: scheme.onPrimaryContainer,
+                                            ),
+                                      ),
+                                      Text(
+                                        '$count',
+                                        style: TextStyle(
+                                          color: scheme.onPrimaryContainer,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: Material(
+                            color: scheme.primaryContainer,
+                            borderRadius: BorderRadius.circular(18),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(18),
+                              onTap: months.isEmpty
+                                  ? null
+                                  : () => _byMonth(context, gallery, months),
+                              child: Container(
+                                constraints: BoxConstraints(
+                                  minWidth:
+                                      (MediaQuery.sizeOf(context).width - 48) /
+                                      3,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 14,
+                                ),
+                                child: Column(
+                                  children: [
+                                    Icon(
+                                      Icons.calendar_month_outlined,
+                                      color: scheme.onPrimaryContainer,
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      'By month',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelLarge
+                                          ?.copyWith(
+                                            color: scheme.onPrimaryContainer,
+                                          ),
+                                    ),
+                                    Text(
+                                      '${months.length}',
+                                      style: TextStyle(
+                                        color: scheme.onPrimaryContainer,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.auto_stories),
+                    title: const Text('Albums, tags & journal'),
+                    subtitle: const Text('Browse by collection or date'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => pushMoss(context, const Notebooks()),
+                  ),
+                  if (gallery.customAlbums.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      'Moss albums',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final name in gallery.customAlbums)
+                          ActionChip(
+                            avatar: const Icon(
+                              Icons.photo_album_outlined,
+                              size: 18,
+                            ),
+                            label: Text(name),
+                            onPressed: () => pushMoss(
+                              context,
+                              _CustomAlbumView(name: name),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Folders',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: () => _newAlbum(context, gallery),
+                        icon: const Icon(Icons.add, size: 18),
+                        label: const Text('New album'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
-            _AlbumTile(
-              icon: Icons.videocam,
-              label: 'Videos',
-              count: videos,
-              onTap: () {
-                gallery.setChip(MossFilter.videos);
-                onGoToPhotos();
-              },
-            ),
-            _AlbumTile(
-              icon: Icons.screenshot_monitor,
-              label: 'Screenshots',
-              count: screenshots,
-              onTap: () {
-                gallery.setChip(MossFilter.screenshots);
-                onGoToPhotos();
-              },
-            ),
-            _AlbumTile(
-              icon: Icons.favorite,
-              label: 'Favourites',
-              count: gallery.favourites.length,
-              onTap: () {
-                gallery.setChip(MossFilter.favourites);
-                onGoToPhotos();
-              },
-            ),
-          ],
-        ),
-        const SizedBox(height: 24),
-        Text(
-          'By month',
-          style: Theme.of(context).textTheme.titleLarge,
-        ),
-        const SizedBox(height: 8),
-        for (final e in months.take(6))
-          ListTile(
-            leading: const Icon(Icons.calendar_month),
-            title: Text(
-              GalleryProvider.formatMonthYear(e.key.$1, e.key.$2),
-            ),
-            trailing: Text('${e.value} items'),
-            onTap: () {
-              gallery.setMonthFilter(e.key.$1, e.key.$2);
-              onGoToPhotos();
-            },
           ),
-        const SizedBox(height: 24),
-        Text(
-          'Folders',
-          style: Theme.of(context).textTheme.titleLarge,
-        ),
-        const SizedBox(height: 8),
-        for (final e in folders.take(12))
-          ListTile(
-            leading: const Icon(Icons.folder),
-            title: Text(e.key),
-            trailing: Text('${e.value} items'),
-            onTap: () {
-              // Folder filter: show the folder's items in the folder view.
-              pushMoss(
-                context,
-                _FolderView(folder: e.key),
-              );
-            },
+          if (folders.isEmpty)
+            const SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('No folders available.'),
+              ),
+            ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+            sliver: SliverGrid.builder(
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                crossAxisSpacing: 12,
+                mainAxisSpacing: 16,
+                mainAxisExtent:
+                    (MediaQuery.sizeOf(context).width - 44) * .43 +
+                    scale * 2.3 +
+                    14,
+              ),
+              itemCount: folders.length,
+              itemBuilder: (_, i) {
+                final f = folders[i];
+                void open() => pushMoss(context, _FolderView(folder: f.key));
+                return InkWell(
+                  onTap: open,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: SizedBox.expand(
+                          child: AssetThumb(
+                            asset: covers[f.key]!,
+                            size: 160,
+                            borderRadius: 18,
+                            onTap: open,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 7),
+                      Text(
+                        f.key,
+                        style: Theme.of(context).textTheme.titleSmall,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      Text(
+                        '${f.value} items',
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: scheme.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
           ),
-        const SizedBox(height: 24),
-        Text(
-          'Tools',
-          style: Theme.of(context).textTheme.titleLarge,
-        ),
-        const SizedBox(height: 12),
-        StatCard(
-          icon: Icons.copy_all,
-          title: 'Duplicates & similar',
-          subtitle: gallery.scanDone
-              ? '${gallery.duplicateGroups.length} duplicate groups · '
-                  '${gallery.similarIds.length} similar · '
-                  '${gallery.blurryIds.length} possibly blurry'
-              : 'Find exact duplicates, similar and blurry photos',
-          onTap: () => pushMoss(context, const DuplicatesScreen()),
-        ),
-        const SizedBox(height: 8),
-        StatCard(
-          icon: Icons.storage,
-          title: 'Storage',
-          subtitle: gallery.sizesComplete
-              ? '${GalleryProvider.formatBytes(gallery.totalKnownBytes)} '
-                  'in photos & videos'
-              : 'Tap to scan sizes — ${GalleryProvider.formatBytes(gallery.totalKnownBytes)} found so far',
-          onTap: () => _showStorage(context, gallery),
-        ),
-        const SizedBox(height: 8),
-        StatCard(
-          icon: Icons.delete,
-          title: 'Trash',
-          subtitle: gallery.trash.isEmpty
-              ? 'Empty — deleted photos stay here 30 days'
-              : '${gallery.trash.length} items — oldest deleted first',
-          onTap: () => pushMoss(context, const TrashScreen()),
-        ),
-        const SizedBox(height: 8),
-        StatCard(
-          icon: Icons.lock,
-          title: 'Locked folder',
-          subtitle: gallery.locked.isEmpty
-              ? 'PIN-protected — hidden from the main grid'
-              : '${gallery.locked.length} items locked',
-          onTap: () => pushMoss(context, const LockedScreen()),
-        ),
-        const SizedBox(height: 8),
-        StatCard(
-          icon: Icons.grid_view,
-          title: '16:9 collage maker',
-          subtitle: 'Pick photos, arrange them, export one 16:9 image',
-          onTap: () => pushMoss(context, const CollageScreen()),
-        ),
-        const SizedBox(height: 16),
-        Center(
-          child: Text(
-            'Moss is fully offline — no account, no cloud, no uploads.',
-            style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12),
-            textAlign: TextAlign.center,
-          ),
-        ),
         ],
       ),
     );
   }
 
-  void _showStorage(BuildContext context, GalleryProvider gallery) {
-    gallery.ensureSizes();
-    showModalBottomSheet(
+  void _byMonth(
+    BuildContext context,
+    GalleryProvider gallery,
+    List<MapEntry<(int, int), int>> months,
+  ) {
+    // Months grouped by year (Phase 4).
+    final years = <int, List<MapEntry<(int, int), int>>>{};
+    for (final e in months) {
+      years.putIfAbsent(e.key.$1, () => []).add(e);
+    }
+    showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.7,
-        builder: (ctx, scroll) {
-          return Consumer<GalleryProvider>(
-            builder: (ctx, g, _) {
-              final biggest = g.biggestFiles;
-              return ListView(
-                controller: scroll,
-                padding: const EdgeInsets.all(20),
-                children: [
-                  Text(
-                    'Storage',
-                    style: Theme.of(context).textTheme.titleLarge,
+      builder: (sheet) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (final year in years.entries) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+                child: Text(
+                  '${year.key}',
+                  style: Theme.of(sheet).textTheme.titleMedium,
+                ),
+              ),
+              for (final e in year.value)
+                ListTile(
+                  title: Text(
+                    GalleryProvider.formatMonthYear(e.key.$1, e.key.$2),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    g.sizesComplete
-                        ? 'Total: ${GalleryProvider.formatBytes(g.totalKnownBytes)} '
-                            'across ${g.assets.length} items'
-                        : 'Scanning sizes… ${GalleryProvider.formatBytes(g.totalKnownBytes)} so far (${g.sizes.length}/${g.assets.length} files)',
-                  ),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'Biggest files first',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 8),
-                  for (final a in biggest)
-                    ListTile(
-                      leading: SizedBox(
-                        width: 48,
-                        height: 48,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: Image(
-                            image: AssetEntityImageProvider(
-                              a,
-                              isOriginal: false,
-                              thumbnailSize: ThumbnailSize.square(120),
-                            ),
-                            fit: BoxFit.cover,
-                          ),
-                        ),
-                      ),
-                      title: Text(a.title ?? 'Photo'),
-                      subtitle: Text(
-                        GalleryProvider.formatBytes(g.sizes[a.id] ?? 0),
-                      ),
-                      onTap: () => pushMoss(
-                        context,
-                        ViewerScreen(
-                          items: biggest,
-                          initialIndex: biggest.indexOf(a),
-                        ),
-                      ),
-                    ),
-                ],
-              );
-            },
-          );
-        },
+                  trailing: Text('${e.value}'),
+                  onTap: () {
+                    Navigator.pop(sheet);
+                    gallery.clearFilters();
+                    gallery.setMonthFilter(e.key.$1, e.key.$2);
+                    onGoToPhotos();
+                  },
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _newAlbum(
+    BuildContext context,
+    GalleryProvider gallery,
+  ) async {
+    final controller = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('New album'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Album name',
+            hintText: 'e.g. Holiday 2026',
+          ),
+          onSubmitted: (v) => Navigator.pop(dialog, v),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, controller.text),
+            child: const Text('Create'),
+          ),
+        ],
+      ),
+    );
+    if (name == null || !context.mounted) return;
+    final created = await gallery.createCustomAlbum(name);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          created
+              ? 'Album "${name.trim()}" created. Select photos and use '
+                    'Add to album to fill it.'
+              : 'That album already exists.',
+        ),
       ),
     );
   }
 }
 
-class _AlbumTile extends StatelessWidget {
-  const _AlbumTile({
-    required this.icon,
-    required this.label,
-    required this.count,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final int count;
-  final VoidCallback onTap;
-
+/// A user-created Moss album (collection, not a device folder).
+class _CustomAlbumView extends StatelessWidget {
+  const _CustomAlbumView({required this.name});
+  final String name;
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Card(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(24),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(icon, color: scheme.primary, size: 28),
-              const Spacer(),
-              Text(
-                label,
-                style: const TextStyle(fontWeight: FontWeight.w700),
+    final gallery = context.watch<GalleryProvider>();
+    final items = gallery.assets
+        .where((a) => (gallery.notes[a.id]?['album'] ?? []).contains(name))
+        .toList();
+    return Scaffold(
+      appBar: AppBar(title: Text(name)),
+      body: items.isEmpty
+          ? const Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                  'No photos yet. Select photos in the grid, open More, '
+                  'and choose Add to album.',
+                  textAlign: TextAlign.center,
+                ),
               ),
-              Text('$count items'),
-            ],
-          ),
-        ),
-      ),
+            )
+          : GridView.builder(
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 4,
+                mainAxisSpacing: 2,
+                crossAxisSpacing: 2,
+              ),
+              itemCount: items.length,
+              itemBuilder: (_, i) => AssetThumb(
+                asset: items[i],
+                size: 100,
+                borderRadius: 0,
+                isFavourite: gallery.isFavourite(items[i].id),
+                onTap: () => pushMoss(
+                  context,
+                  ViewerScreen(items: items, initialIndex: i),
+                ),
+              ),
+            ),
     );
   }
 }
@@ -345,7 +439,7 @@ class _FolderView extends StatelessWidget {
       switch (view) {
         case MossView.list:
           return ListView.builder(
-            padding: const EdgeInsets.only(bottom: 110),
+            padding: EdgeInsets.zero,
             itemCount: items.length,
             itemBuilder: (ctx, i) {
               final a = items[i];
@@ -359,9 +453,8 @@ class _FolderView extends StatelessWidget {
           );
         case MossView.compact:
           return GridView.builder(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 110),
-            gridDelegate:
-                const SliverGridDelegateWithFixedCrossAxisCount(
+            padding: EdgeInsets.zero,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: 5,
               mainAxisSpacing: 4,
               crossAxisSpacing: 4,
@@ -372,7 +465,7 @@ class _FolderView extends StatelessWidget {
               return AssetThumb(
                 asset: a,
                 size: 80,
-                borderRadius: 12,
+                borderRadius: 0,
                 selected: gallery.selected.contains(a.id),
                 isFavourite: gallery.isFavourite(a.id),
                 onTap: () => _tap(context, gallery, items, i),
@@ -382,12 +475,11 @@ class _FolderView extends StatelessWidget {
           );
         case MossView.grid:
           return GridView.builder(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 110),
-            gridDelegate:
-                const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 3,
-              mainAxisSpacing: 8,
-              crossAxisSpacing: 8,
+            padding: EdgeInsets.zero,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 4,
+              mainAxisSpacing: 2,
+              crossAxisSpacing: 2,
             ),
             itemCount: items.length,
             itemBuilder: (ctx, i) {
@@ -395,7 +487,7 @@ class _FolderView extends StatelessWidget {
               return AssetThumb(
                 asset: a,
                 size: 100,
-                borderRadius: 18,
+                borderRadius: 0,
                 selected: gallery.selected.contains(a.id),
                 isFavourite: gallery.isFavourite(a.id),
                 onTap: () => _tap(context, gallery, items, i),
@@ -408,16 +500,21 @@ class _FolderView extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(folder),
+        leading: selecting
+            ? IconButton(
+                icon: const Icon(Icons.close),
+                tooltip: 'Clear selection',
+                onPressed: gallery.clearSelection,
+              )
+            : null,
+        title: Text(selecting ? '${gallery.selected.length} selected' : folder),
         actions: [
           PopupMenuButton<MossView>(
-            icon: Icon(
-              switch (view) {
-                MossView.grid => Icons.grid_view,
-                MossView.compact => Icons.view_comfy,
-                MossView.list => Icons.view_list,
-              },
-            ),
+            icon: Icon(switch (view) {
+              MossView.grid => Icons.grid_view,
+              MossView.compact => Icons.view_comfy,
+              MossView.list => Icons.view_list,
+            }),
             tooltip: 'View: ${view.label}',
             onSelected: (v) => gallery.setFolderView(v),
             itemBuilder: (_) => [
@@ -442,14 +539,10 @@ class _FolderView extends StatelessWidget {
           const ThemeModeButton(),
         ],
       ),
+      bottomNavigationBar: selecting ? const SelectionActionBar() : null,
       body: items.isEmpty
           ? const Center(child: Text('No items in this folder.'))
-          : Column(
-              children: [
-                if (selecting) const SelectionActionBar(),
-                Expanded(child: gridBody()),
-              ],
-            ),
+          : Column(children: [Expanded(child: gridBody())]),
     );
   }
 
@@ -463,10 +556,7 @@ class _FolderView extends StatelessWidget {
     if (gallery.selected.isNotEmpty) {
       gallery.toggleSelect(a.id);
     } else {
-      pushMoss(
-        context,
-        ViewerScreen(items: items, initialIndex: i),
-      );
+      pushMoss(context, ViewerScreen(items: items, initialIndex: i));
     }
   }
 }

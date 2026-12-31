@@ -16,7 +16,7 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.moss.gallery"
+        applicationId = "com.moss.gallery.v2"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -29,11 +29,21 @@ android {
         versionName = flutter.versionName
     }
 
+    val releaseStore = System.getenv("MOSS_KEYSTORE")
+    signingConfigs {
+        if (releaseStore != null) {
+            create("mossRelease") {
+                storeFile = file(releaseStore)
+                storePassword = System.getenv("MOSS_STORE_PASSWORD")
+                keyAlias = "moss"
+                keyPassword = storePassword
+            }
+        }
+    }
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // CI uses an ephemeral test signature. Distribution requires re-signing.
+            signingConfig = signingConfigs.getByName(if (releaseStore == null) "debug" else "mossRelease")
         }
     }
 }
@@ -46,4 +56,12 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    implementation("com.google.crypto.tink:tink-android:1.18.0")
+    implementation("net.lingala.zip4j:zip4j:2.11.5")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("com.google.mlkit:image-labeling:17.0.9")
+    implementation("com.google.mlkit:face-detection:16.1.7")
 }
