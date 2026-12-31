@@ -1,0 +1,22 @@
+name: Verify PR 1 build for local signing
+on:
+  push:
+    branches: [distribution-v2.4.0]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/Omdas11/moss/actions/artifacts/18320411825/zip > pr1.zip
+          echo 'e1d875a85d74d4906f5a893273d53c5ffeace19084dd4f131660c946e4d1d40d  pr1.zip' | sha256sum -c -
+          git config user.name github-actions[bot]
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add pr1.zip
+          git commit -m 'Transfer verified ARM64 CI artifact for local signing'
+          git push
