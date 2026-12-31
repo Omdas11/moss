@@ -57,3 +57,23 @@ All three final runs met the one-second target in this environment. Separate hos
 Five scripted fast swipes yielded 679 Flutter frame samples. Build time had a 0.426 ms median and 3.687 ms p95. Raster time had a 16.537 ms median and 17.972 ms p95. 282 raster samples exceeded 16.67 ms, compared with zero builds. This is a rendering risk on the emulator. These timings do not establish how many frames missed display deadlines or whether a phone has sustained jank. The smoothness criterion remains open.
 
 No physical Android phone was attached. Install the Phase 2 build on a test phone, grant permission and open Photos. Check Profile → Diagnostics & logs for the performance entry “First Photos thumbnail after permission”. It measures from starting the permitted library load until a decoded thumbnail in the viewport completes a Flutter frame. Use DevTools in profile mode to check fling jank and CPU on the same 10,000+ asset phone. Verify revocation, limited access, rotation, new media, filters and edits during scrolling.
+
+## Phases 3 and 4 · Meadow build 7
+
+Phase 3 moved edit decoding, transforms and JPEG encoding to an isolate. The viewer requests a screen preview before the original and warms at most one neighbour on each side. A three-item permanent delete went from three plugin calls to one. The mocked cancellation test retains all three items, selections and favourites. Android 11+ trash uses one system request. Locked files pass native authenticated readback before the deletion request. No physical-device vault, restore, permission or upgrade test was available.
+
+Phase 4 replaced the 230 dp expanded header and filter row with a 56 dp toolbar and 56 dp scrolling illustration at standard scale. The default grid changed from three to four columns. The 390 × 844 Flutter test exercises day selection, long-press drag selection, month scrubbing, pinch, viewer controls, swipe dismissal and navigation.
+
+The same Android 11 emulator procedure described above indexed 10,000 synthetic JPEGs for each run. Separate hosted machines and a small sample limit the comparison.
+
+| Revision | First visible photo after permission (ms) | Median (ms) | Raster median (ms) | Raster samples above 16.67 ms |
+|---|---|---:|---:|---:|
+| Phase 2 | 745, 542, 850 | 745 | 16.537 | 282/679 |
+| [Initial Meadow](https://github.com/Omdas11/moss/actions/runs/52915486633) | 1163, 937, 390 | 937 | 25.947 | 476/476 |
+| [Final Meadow](https://github.com/Omdas11/moss/actions/runs/52916879179) | 1105, 930, 931 | 931 | 29.913 | 379/379 |
+
+The final build reduced median Flutter build time from 1.063 to 0.341 ms versus initial Meadow, but p95 remained high at 25.859 ms. Raster p95 reached 38.431 ms. Scrolling performance regressed in this emulator test. One startup exceeded a second. Validate on physical Android hardware before a stable release.
+
+The separate Linux widget benchmark recorded 1002, 1234 and 1267 ms on fresh processes, with a repeat median of 276.5 ms across 12 remounts. The initial grid still requested 48 assets and the decoded cache held 6,553,600 bytes. Nine jumps requested 13 ranges, ending at offset 8976.
+
+[ARM64 build and offline manifest check](https://github.com/Omdas11/moss/actions/runs/52916894219) from a559aa4 passed. The locally signed test APK matches the v2.2.0-unstable.1 signing certificate. Its SHA-256 is `230cf3e365822b48cbdaa820ea3310d4c6e632bd3c516a6cb7ac8500d1cc58d1`.
