@@ -149,7 +149,16 @@ void main() {
             () => Future<void>.delayed(const Duration(milliseconds: 25)),
           );
         }
-        expect(t.takeException(), isNull);
+        final ex = t.takeException();
+        if (ex != null) {
+          // ignore: avoid_print
+          print('SETTLE $name EXCEPTION: $ex');
+          if (ex is FlutterError) {
+            // ignore: avoid_print
+            print(ex.toStringDeep());
+          }
+        }
+        expect(ex, isNull);
         if (capture)
           await t.runAsync(() async {
             final image =
