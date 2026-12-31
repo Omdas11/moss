@@ -13,8 +13,8 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api repos/Omdas11/moss/actions/artifacts/18308474849/zip > meadow.zip
-          echo 'ad09d83c33e369c8ec072bd917e24caeb28e910b7b636f7acf5f7bc3a1ef59c8  meadow.zip' | sha256sum -c -
+          gh api repos/Omdas11/moss/actions/artifacts/18310486072/zip > meadow.zip
+          echo 'a0b6b577ec61b7c6c4f0c84fd0fa4f5194b62ee685bc2b4904c7f5f902113547  meadow.zip' | sha256sum -c -
           git config user.name github-actions[bot]
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add meadow.zip
