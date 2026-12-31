@@ -3,6 +3,7 @@ import 'timeline.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import '../services/vault.dart';
 
@@ -641,7 +642,9 @@ class GalleryProvider extends ChangeNotifier {
       sizesUnavailable = false;
       _purgeExpiredTrash();
     }
-    if (_catalogWanted && (changed || !catalogReady)) unawaited(loadCatalog());
+    if (_catalogWanted &&
+        (!catalogReady || (changed && !_matchesCatalog(next))))
+      unawaited(loadCatalog());
     notifyListeners();
     if (!_listening) {
       _listening = true;
@@ -653,6 +656,25 @@ class GalleryProvider extends ChangeNotifier {
         _listening = false;
       }
     }
+  }
+
+  bool _matchesCatalog(Timeline next) {
+    if (hasActiveFilters ||
+        chip != MossFilter.all ||
+        sort != SortMode.dateNew ||
+        assets.length != next.count)
+      return false;
+    for (var i = 0; i < assets.length; i += pageLength) {
+      var hash = 17;
+      for (final a in assets.skip(i).take(pageLength)) {
+        hash =
+            ((hash * 31 + int.parse(a.id)) * 31 + (a.createDateSecond ?? 0)) *
+                31 +
+            (a.modifiedDateSecond ?? 0);
+      }
+      if (hash != next.hashes[i ~/ pageLength]) return false;
+    }
+    return true;
   }
 
   bool _queryChanged = false;
@@ -924,6 +946,43 @@ class GalleryProvider extends ChangeNotifier {
   /// (copies land next to that folder's other files) or, when
   /// [isNewFolder] is true, a brand-new folder created under Pictures/.
   /// Returns the assets that were copied successfully.
+  // Verify the saved media before allowing a move or removing a private copy.
+  static Future<bool> _verified(File source, AssetEntity saved) async {
+    final result = await saved.loadFile();
+    if (result == null ||
+        result.path == source.path ||
+        await result.length() != await source.length())
+      return false;
+    return Isolate.run(
+      () async =>
+          await sha256.bind(source.openRead()).first ==
+          await sha256.bind(result.openRead()).first,
+    );
+  }
+
+  void _added(AssetEntity saved) {
+    if (catalogReady) {
+      assets.removeWhere((a) => a.id == saved.id);
+      assets.insert(0, saved);
+    }
+    notifyListeners();
+    scheduleRefresh();
+  }
+
+  Future<void> _removed(Set<String> ids) async {
+    if (ids.isEmpty) return;
+    assets.removeWhere((a) => ids.contains(a.id));
+    favourites.removeAll(ids);
+    selected.removeAll(ids);
+    for (final id in ids) {
+      _pinned.remove(id);
+      sizes.remove(id);
+    }
+    notifyListeners();
+    scheduleRefresh();
+    await _saveFavourites();
+  }
+
   Future<List<AssetEntity>> copyAssets(
     List<AssetEntity> items, {
     required String destFolder,
@@ -942,27 +1001,31 @@ class GalleryProvider extends ChangeNotifier {
       }
       if (file == null) continue;
       try {
+        late AssetEntity saved;
         if (a.type == AssetType.video) {
-          await PhotoManager.editor.saveVideo(
+          saved = await PhotoManager.editor.saveVideo(
             file,
             title: a.title,
             relativePath: destRel,
             creationDate: a.createDateTime,
           );
         } else {
-          await PhotoManager.editor.saveImageWithPath(
+          saved = await PhotoManager.editor.saveImageWithPath(
             file.path,
             title: a.title,
             relativePath: destRel,
             creationDate: a.createDateTime,
           );
         }
-        copied.add(a);
+        if (saved.id != a.id && await _verified(file, saved)) {
+          _added(saved);
+          copied.add(a);
+        }
       } catch (_) {
         // One failed file must not stop the rest.
       }
     }
-    if (copied.isNotEmpty) await loadLibrary();
+
     return copied;
   }
 
@@ -979,23 +1042,9 @@ class GalleryProvider extends ChangeNotifier {
       isNewFolder: isNewFolder,
     );
     if (copied.isEmpty) return copied;
-    final moved = <AssetEntity>[];
-    for (final a in copied) {
-      try {
-        final ids = await PhotoManager.editor.deleteWithIds([a.id]);
-        if (!ids.contains(a.id)) continue;
-        moved.add(a);
-      } catch (_) {
-        continue;
-      }
-      assets.removeWhere((x) => x.id == a.id);
-      favourites.remove(a.id);
-      selected.remove(a.id);
-      _pinned.remove(a.id);
-    }
-    await _saveFavourites();
-    notifyListeners();
-    return moved;
+    final deleted = await _deleteBatch(copied);
+    await _removed(deleted);
+    return copied.where((a) => deleted.contains(a.id)).toList();
   }
 
   // ----- sizes / storage -----
@@ -1191,7 +1240,9 @@ class GalleryProvider extends ChangeNotifier {
 
   // ----- trash -----
 
-  Future<bool> moveToTrash(AssetEntity asset) async {
+  Future<bool> moveToTrash(AssetEntity asset) async =>
+      await moveManyToTrash([asset]) == 1;
+  Future<bool> _legacyTrash(AssetEntity asset) async {
     if (Vault.blocked.contains('trash')) return false;
     File? file;
     try {
@@ -1252,60 +1303,71 @@ class GalleryProvider extends ChangeNotifier {
     return true;
   }
 
-  Future<void> moveManyToTrash(List<AssetEntity> items) async {
-    for (final a in items) {
-      await moveToTrash(a);
+  Future<int> moveManyToTrash(List<AssetEntity> items) async {
+    if (items.isEmpty) return 0;
+    if (Platform.isAndroid &&
+        int.parse(await PhotoManager.systemVersion()) >= 30) {
+      final Set<String> ids;
+      try {
+        ids = (await PhotoManager.editor.android.moveToTrash(items)).toSet();
+      } catch (_) {
+        return 0;
+      }
+      await _removed(ids);
+      return ids.length;
     }
-    _pinned.clear();
-    selected.clear();
-    notifyListeners();
-  }
-
-  /// Permanently deletes the originals (no trash copy) — used from the
-  /// duplicates screen after the user picks which copies to keep.
-  Future<int> deletePermanently(List<AssetEntity> items) async {
     var count = 0;
     for (final a in items) {
-      try {
-        final deleted = await PhotoManager.editor.deleteWithIds([a.id]);
-        if (!deleted.contains(a.id)) continue;
-        count++;
-      } catch (_) {
-        continue;
-      }
-      assets.removeWhere((x) => x.id == a.id);
-      favourites.remove(a.id);
-      selected.remove(a.id);
-      _pinned.remove(a.id);
+      if (await _legacyTrash(a)) count++;
     }
-    notifyListeners();
+    if (count > 0) scheduleRefresh();
     return count;
+  }
+
+  Future<Set<String>> _deleteBatch(List<AssetEntity> items) async {
+    if (items.isEmpty) return {};
+    final ids = items.map((a) => a.id).toSet();
+    final deleted = await PhotoManager.editor.deleteWithIds(ids.toList());
+    return ids.intersection(deleted.toSet());
+  }
+
+  Future<int> deletePermanently(List<AssetEntity> items) async {
+    try {
+      final ids = await _deleteBatch(items);
+      await _removed(ids);
+      return ids.length;
+    } catch (_) {
+      return 0;
+    }
   }
 
   Future<bool> restoreFromTrash(TrashItem item) async {
     final f = File(item.filePath);
     if (!await f.exists()) return false;
     try {
+      late AssetEntity saved;
       if (item.isVideo) {
-        await PhotoManager.editor.saveVideo(
+        saved = await PhotoManager.editor.saveVideo(
           f,
           title: item.title,
           creationDate: DateTime.fromMillisecondsSinceEpoch(item.dateTakenMs),
         );
       } else {
-        await PhotoManager.editor.saveImageWithPath(
+        saved = await PhotoManager.editor.saveImageWithPath(
           f.path,
           title: item.title,
           creationDate: DateTime.fromMillisecondsSinceEpoch(item.dateTakenMs),
         );
       }
+      if (!await _verified(f, saved)) return false;
+      _added(saved);
     } catch (_) {
       return false;
     }
     await f.delete().catchError((_) => f);
     trash.removeWhere((t) => t.id == item.id);
     await _saveTrash();
-    await loadLibrary();
+    notifyListeners();
     return true;
   }
 
@@ -1353,67 +1415,80 @@ class GalleryProvider extends ChangeNotifier {
     return false;
   }
 
-  Future<bool> lockAsset(AssetEntity asset) async {
-    if (Vault.blocked.contains('locked')) return false;
-    File? file;
-    try {
-      file = await asset.loadFile();
-    } catch (_) {
-      return false;
-    }
-    if (file == null) return false;
-    final dir = await _lockedDir();
-    final ext = _extensionOf(asset.title ?? 'photo.jpg');
-    final dest = File(
-      '${dir.path}/${asset.id}_${DateTime.now().microsecondsSinceEpoch}$ext.moss',
-    );
-    try {
-      await Vault.seal(file, dest);
-    } catch (_) {
-      return false;
-    }
-    final size = await file.length();
-    locked.insert(
-      0,
-      LockedItem(
-        id: dest.uri.pathSegments.last,
-        title: asset.title ?? 'Photo',
-        isVideo: asset.type == AssetType.video,
-        lockedAt: DateTime.now(),
-        filePath: dest.path,
-        width: asset.width,
-        height: asset.height,
-        size: size,
-        dateTakenMs: asset.createDateTime.millisecondsSinceEpoch,
-      ),
-    );
-    await _saveLocked();
-    final memo = notes.remove(asset.id);
-    await _saveNotes();
-    List<String> deleted;
-    try {
-      deleted = await PhotoManager.editor.deleteWithIds([asset.id]);
-    } catch (_) {
-      notifyListeners();
-      return false;
-    }
-    if (!deleted.contains(asset.id)) {
-      if (memo != null) {
-        notes[asset.id] = memo;
-        await _saveNotes();
+  Future<bool> lockAsset(AssetEntity asset) async =>
+      await lockMany([asset]) == 1;
+  bool _locking = false;
+  Future<int> lockMany(List<AssetEntity> items) async {
+    if (_locking ||
+        !hasPin ||
+        Vault.blocked.contains('locked') ||
+        items.isEmpty)
+      return 0;
+    _locking = true;
+    final staged = <String, LockedItem>{};
+    bool indexed = false;
+    Future<void> discard(Iterable<LockedItem> entries) async {
+      for (final entry in entries) {
+        final f = File(entry.filePath);
+        await f.delete().catchError((_) => f);
       }
-      locked.removeWhere((t) => t.filePath == dest.path);
-      await _saveLocked();
-      await dest.delete().catchError((_) => dest);
-      return false;
     }
-    assets.removeWhere((a) => a.id == asset.id);
-    favourites.remove(asset.id);
-    selected.remove(asset.id);
-    _pinned.remove(asset.id);
-    await _saveFavourites();
-    notifyListeners();
-    return true;
+
+    try {
+      final dir = await _lockedDir();
+      for (final asset in items) {
+        if (staged.containsKey(asset.id)) continue;
+        final file = await asset.loadFile();
+        if (file == null) throw StateError('Missing original');
+        final size = await file.length();
+        final ext = _extensionOf(asset.title ?? 'photo.jpg');
+        final dest = File(
+          '${dir.path}/${asset.id}_${DateTime.now().microsecondsSinceEpoch}$ext.moss',
+        );
+        // Native seal authenticates the complete stream and verifies its length.
+        await Vault.seal(file, dest);
+        staged[asset.id] = LockedItem(
+          id: dest.uri.pathSegments.last,
+          title: asset.title ?? 'Photo',
+          isVideo: asset.type == AssetType.video,
+          lockedAt: DateTime.now(),
+          filePath: dest.path,
+          width: asset.width,
+          height: asset.height,
+          size: size,
+          dateTakenMs: asset.createDateTime.millisecondsSinceEpoch,
+        );
+      }
+      locked.insertAll(0, staged.values);
+      await _saveLocked();
+      indexed = true;
+      final ids = await _deleteBatch(items);
+      final cancelled = staged.entries
+          .where((e) => !ids.contains(e.key))
+          .map((e) => e.value)
+          .toSet();
+      if (cancelled.isNotEmpty) {
+        locked.removeWhere(cancelled.contains);
+        await _saveLocked();
+        await discard(cancelled);
+      }
+      for (final id in ids) {
+        notes.remove(id);
+      }
+      if (ids.isNotEmpty) await _saveNotes();
+      await _removed(ids);
+      return ids.length;
+    } catch (_) {
+      // After a platform error, deletion status is unknown. Keep indexed copies.
+      if (!indexed) {
+        locked.removeWhere(staged.values.contains);
+        await discard(staged.values);
+      }
+      return 0;
+    } finally {
+      _locking = false;
+      notifyListeners();
+    }
   }
 
   Future<void> privateAlbum(LockedItem item, String name) async {
@@ -1501,19 +1576,22 @@ class GalleryProvider extends ChangeNotifier {
     try {
       final f = await Vault.open(original);
       if (f.path != original.path) temp = f;
+      late AssetEntity saved;
       if (item.isVideo) {
-        await PhotoManager.editor.saveVideo(
+        saved = await PhotoManager.editor.saveVideo(
           f,
           title: item.title,
           creationDate: DateTime.fromMillisecondsSinceEpoch(item.dateTakenMs),
         );
       } else {
-        await PhotoManager.editor.saveImageWithPath(
+        saved = await PhotoManager.editor.saveImageWithPath(
           f.path,
           title: item.title,
           creationDate: DateTime.fromMillisecondsSinceEpoch(item.dateTakenMs),
         );
       }
+      if (!await _verified(f, saved)) return false;
+      _added(saved);
     } catch (_) {
       return false;
     } finally {
@@ -1522,7 +1600,7 @@ class GalleryProvider extends ChangeNotifier {
     await original.delete().catchError((_) => original);
     locked.removeWhere((t) => t.id == item.id);
     await _saveLocked();
-    await loadLibrary();
+    notifyListeners();
     return true;
   }
 

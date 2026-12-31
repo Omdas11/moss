@@ -458,10 +458,14 @@ class SelectionActionBar extends StatelessWidget {
     GalleryProvider gallery,
   ) async {
     final items = gallery.selectedAssets;
-    await gallery.moveManyToTrash(items);
+    final moved = await gallery.moveManyToTrash(items);
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${items.length} moved to trash (30 days).')),
+        SnackBar(
+          content: Text(
+            moved == 0 ? 'No items moved.' : '$moved moved to trash.',
+          ),
+        ),
       );
     }
   }
@@ -491,11 +495,7 @@ class SelectionActionBar extends StatelessWidget {
       return;
     }
     final items = gallery.selectedAssets;
-    var count = 0;
-    for (final a in items) {
-      if (await gallery.lockAsset(a)) count++;
-    }
-    gallery.clearSelection();
+    final count = await gallery.lockMany(items);
     if (context.mounted) {
       ScaffoldMessenger.of(
         context,

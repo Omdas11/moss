@@ -1,3 +1,4 @@
+import '../services/thumbnail.dart';
 import '../providers/timeline.dart';
 
 import 'dart:async';
@@ -45,6 +46,30 @@ class _ViewerScreenState extends State<ViewerScreen> {
     _index = widget.initialIndex;
     _controller = PageController(initialPage: widget.initialIndex);
     if (widget.slideshow) _startSlideshow();
+    _preload();
+  }
+
+  void _preload() {
+    final page = _index;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      for (final i in [page - 1, page + 1]) {
+        if (!mounted || page != _index) return;
+        if (i < 0 || i >= (widget.timeline?.count ?? widget.items.length))
+          continue;
+        try {
+          final a = widget.timeline == null
+              ? widget.items[i]
+              : (await widget.timeline!.page(i))[i % pageLength];
+          if (!mounted || page != _index) return;
+          if (a.type == AssetType.image)
+            unawaited(
+              precacheImage(_preview(context, a), context, onError: (_, _) {}),
+            );
+        } catch (_) {
+          /* A neighbour may have disappeared. */
+        }
+      }
+    });
   }
 
   @override
@@ -82,6 +107,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
       : _paged ?? widget.items.first;
   Future<void> _changed(int i) async {
     _index = i;
+    _preload();
     if (widget.timeline == null) {
       setState(() {});
       return;
@@ -174,6 +200,12 @@ class _ViewerScreenState extends State<ViewerScreen> {
         itemCount: widget.timeline?.count ?? widget.items.length,
         onPageChanged: _changed,
         itemBuilder: (context, i) {
+          if (widget.timeline != null && i == widget.initialIndex) {
+            final a = widget.items.first;
+            return a.type == AssetType.video
+                ? _VideoPage(asset: a)
+                : _ZoomableImage(asset: a);
+          }
           if (widget.timeline != null) {
             return FutureBuilder<List<AssetEntity>>(
               future: widget.timeline!.page(i),
@@ -350,6 +382,19 @@ class _ViewerScreenState extends State<ViewerScreen> {
 /// Full-screen photo with pinch zoom + double-tap zoom.
 /// Double-tap cycles 1x -> 2x -> 4x -> 1x, animated over ~250ms
 /// (easeOutCubic), zooming into the tapped point.
+ImageProvider _preview(BuildContext context, AssetEntity a) {
+  final size = MediaQuery.sizeOf(context);
+  final ratio = MediaQuery.devicePixelRatioOf(context);
+  return AssetEntityImageProvider(
+    a,
+    isOriginal: false,
+    thumbnailSize: ThumbnailSize(
+      (size.width * ratio).ceil(),
+      (size.height * ratio).ceil(),
+    ),
+  );
+}
+
 class _ZoomableImage extends StatefulWidget {
   const _ZoomableImage({required this.asset});
 
@@ -364,11 +409,18 @@ class _ZoomableImageState extends State<_ZoomableImage>
   final _controller = TransformationController();
   late final AnimationController _animController;
   Animation<Matrix4>? _animation;
+  bool _original = false;
+  void _scaleChanged() {
+    if (!_original && _controller.value.getMaxScaleOnAxis() > 1.02)
+      setState(() => _original = true);
+  }
+
   Offset _doubleTapPosition = Offset.zero;
 
   @override
   void initState() {
     super.initState();
+    _controller.addListener(_scaleChanged);
     _animController =
         AnimationController(
           vsync: this,
@@ -425,19 +477,28 @@ class _ZoomableImageState extends State<_ZoomableImage>
         transformationController: _controller,
         minScale: 1,
         maxScale: 4,
-        child: Center(
+        child: SizedBox.expand(
           child: Image(
-            image: AssetEntityImageProvider(widget.asset, isOriginal: true),
+            image: _original
+                ? AssetEntityImageProvider(widget.asset, isOriginal: true)
+                : _preview(context, widget.asset),
             fit: BoxFit.contain,
-            loadingBuilder: (context, child, loadingProgress) {
-              if (loadingProgress == null) return child;
-              return const Center(
-                child: CircularProgressIndicator(color: Colors.white),
-              );
+            gaplessPlayback: true,
+            frameBuilder: (context, child, frame, sync) {
+              if (frame != null) return child;
+              for (final n in [512, 320, 160]) {
+                final key = GridThumbnail(widget.asset, n);
+                if (imageCache.containsKey(key))
+                  return Image(
+                    image: key,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, _, _) => const SizedBox(),
+                  );
+              }
+              return const Center(child: CircularProgressIndicator());
             },
-            errorBuilder: (context, error, stackTrace) => const Center(
-              child: Icon(Icons.broken_image, color: Colors.white, size: 48),
-            ),
+            errorBuilder: (_, _, _) =>
+                const Icon(Icons.broken_image, color: Colors.white),
           ),
         ),
       ),

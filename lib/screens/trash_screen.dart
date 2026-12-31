@@ -46,7 +46,7 @@ class TrashScreen extends StatelessWidget {
       body: gallery.trash.isEmpty
           ? const Center(
               child: Text(
-                'Trash is empty.\nDeleted photos stay here for 30 days.',
+                'Moss Trash is empty.\nOn Android 11 and later, restore recent deletions from your device gallery’s trash.',
                 textAlign: TextAlign.center,
               ),
             )
@@ -54,7 +54,7 @@ class TrashScreen extends StatelessWidget {
               padding: const EdgeInsets.all(12),
               children: [
                 const Text(
-                  'Items are permanently deleted 30 days after they were trashed.',
+                  'Older Moss copies expire after 30 days. On Android 11 and later, check your device gallery’s trash for new deletions.',
                 ),
                 const SizedBox(height: 12),
                 for (final item in gallery.trash)
@@ -83,8 +83,7 @@ class TrashScreen extends StatelessWidget {
                             icon: const Icon(Icons.restore),
                             tooltip: 'Restore',
                             onPressed: () async {
-                              final ok =
-                                  await gallery.restoreFromTrash(item);
+                              final ok = await gallery.restoreFromTrash(item);
                               if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(

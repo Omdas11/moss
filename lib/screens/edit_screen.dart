@@ -1,3 +1,4 @@
+import 'dart:isolate';
 import 'dart:async';
 import 'dart:typed_data';
 
@@ -81,52 +82,24 @@ class _EditScreenState extends State<EditScreen> {
     if (mounted) setState(() => _loading = false);
   }
 
+  bool _saving = false;
   Future<void> _save() async {
-    if (_bytes == null) return;
-    final decoded = img.decodeImage(_bytes!);
-    if (decoded == null) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not read this photo.')),
-        );
-      }
-      return;
-    }
-    var out = img.adjustColor(
-      img.bakeOrientation(decoded),
-      brightness: _brightness,
-      contrast: _contrast,
-      saturation: _saturation,
-    );
-    // Straighten first (small angle), then 90° steps, then crop.
-    if (_straighten != 0) {
-      out = img.copyRotate(out, angle: _straighten);
-    }
-    if (_quarterTurns != 0) {
-      out = img.copyRotate(out, angle: _quarterTurns * 90);
-    }
-    if (_crop != 'Original') {
-      final parts = _crop.split(':');
-      final rw = double.parse(parts[0]);
-      final rh = double.parse(parts[1]);
-      final target = rw / rh;
-      final current = out.width / out.height;
-      if (current > target) {
-        final w = (out.height * target).round();
-        final x = ((out.width - w) / 2).round();
-        out = img.copyCrop(out, x: x, y: 0, width: w, height: out.height);
-      } else {
-        final h = (out.width / target).round();
-        final y = ((out.height - h) / 2).round();
-        out = img.copyCrop(out, x: 0, y: y, width: out.width, height: h);
-      }
-    }
-    final encoded = Uint8List.fromList(img.encodeJpg(out, quality: 92));
+    if (_saving || _bytes == null) return;
+    setState(() => _saving = true);
     final name = widget.asset.title ?? 'photo.jpg';
     final base = name.contains('.')
         ? name.substring(0, name.lastIndexOf('.'))
         : name;
     try {
+      final encoded = await _render(
+        _bytes!,
+        _brightness,
+        _contrast,
+        _saturation,
+        _straighten,
+        _quarterTurns,
+        _crop,
+      );
       await PhotoManager.editor.saveImage(
         encoded,
         filename: 'moss_edit_$base.jpg',
@@ -135,12 +108,13 @@ class _EditScreenState extends State<EditScreen> {
       );
       if (!mounted) return;
       final gallery = context.read<GalleryProvider>();
-      await gallery.loadLibrary();
+      gallery.scheduleRefresh();
       MossLog().log('export', 'Edited copy saved: moss_edit_$base.jpg');
       unawaited(MossNotifications().showExportSaved('Edited photo'));
       if (mounted) Navigator.of(context).pop(true);
     } catch (_) {
       if (mounted) {
+        setState(() => _saving = false);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Could not save the edited copy.')),
         );
@@ -155,7 +129,7 @@ class _EditScreenState extends State<EditScreen> {
         title: const Text('Edit photo'),
         actions: [
           TextButton(
-            onPressed: _bytes == null ? null : _save,
+            onPressed: _saving || _bytes == null ? null : _save,
             child: const Text('Save copy'),
           ),
         ],
@@ -280,3 +254,46 @@ class _EditScreenState extends State<EditScreen> {
     );
   }
 }
+
+Future<Uint8List> _render(
+  Uint8List bytes,
+  double _brightness,
+  double _contrast,
+  double _saturation,
+  double _straighten,
+  int _quarterTurns,
+  String _crop,
+) => Isolate.run(() {
+  final decoded = img.decodeImage(bytes);
+  if (decoded == null) throw const FormatException('Invalid image');
+  var out = img.adjustColor(
+    img.bakeOrientation(decoded),
+    brightness: _brightness,
+    contrast: _contrast,
+    saturation: _saturation,
+  );
+  // Straighten first (small angle), then 90° steps, then crop.
+  if (_straighten != 0) {
+    out = img.copyRotate(out, angle: _straighten);
+  }
+  if (_quarterTurns != 0) {
+    out = img.copyRotate(out, angle: _quarterTurns * 90);
+  }
+  if (_crop != 'Original') {
+    final parts = _crop.split(':');
+    final rw = double.parse(parts[0]);
+    final rh = double.parse(parts[1]);
+    final target = rw / rh;
+    final current = out.width / out.height;
+    if (current > target) {
+      final w = (out.height * target).round();
+      final x = ((out.width - w) / 2).round();
+      out = img.copyCrop(out, x: x, y: 0, width: w, height: out.height);
+    } else {
+      final h = (out.width / target).round();
+      final y = ((out.height - h) / 2).round();
+      out = img.copyCrop(out, x: 0, y: y, width: out.width, height: h);
+    }
+  }
+  return img.encodeJpg(out, quality: 92);
+});
