@@ -233,7 +233,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                 child: NavigationBar(
                   backgroundColor: Colors.transparent,
                   elevation: 0,
-                  height: 64,
+                  height: 72,
                 selectedIndex: _index,
                 onDestinationSelected: _select,
                 destinations: const [

@@ -773,15 +773,24 @@ class _MemoriesState extends State<_Memories> {
               children: [
                 const Icon(Icons.auto_awesome_outlined, size: 18),
                 const SizedBox(width: 8),
-                Text(
-                  nearby ? 'Around this day' : 'On this day',
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
+                Expanded(
+                  child: Text(
+                    nearby ? 'Around this day' : 'On this day',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                const Spacer(),
-                Text('${widget.gallery.memoryCount} memories'),
+                Text(
+                  widget.gallery.memoryCount == 1
+                      ? '1 memory'
+                      : '${widget.gallery.memoryCount} memories',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ],
             ),
             const SizedBox(height: 10),
