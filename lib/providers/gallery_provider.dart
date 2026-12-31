@@ -18,6 +18,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/diagnostics.dart';
+import '../services/jobs.dart';
 import '../services/notifications.dart';
 
 enum SortMode { dateNew, dateOld, sizeLarge, name, folder }
@@ -214,6 +215,37 @@ class GalleryProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Local notifications toggle (Settings). Permission is requested
+  /// only when this is turned on or a background job is scheduled.
+  bool notificationsEnabled = true;
+  Future<void> setNotificationsEnabled(bool v) async {
+    notificationsEnabled = v;
+    MossNotifications().enabled = v;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('moss_notifications', v);
+    if (v) await MossNotifications().requestPermission();
+  }
+
+  /// App lock with the Android device credential / biometric
+  /// (separate from the locked-folder PIN). Timeout 0 = immediately,
+  /// with a short grace when returning from a system picker/camera.
+  bool androidAppLock = false;
+  int appLockTimeoutMinutes = 0;
+  Future<void> setAndroidAppLock(bool v) async {
+    androidAppLock = v;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('moss_android_app_lock', v);
+  }
+
+  Future<void> setAppLockTimeout(int minutes) async {
+    appLockTimeoutMinutes = minutes;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('moss_app_lock_timeout', minutes);
+  }
+
   GalleryProvider();
   final notes = <String, Map<String, List<String>>>{};
   Future<void> annotate(
@@ -373,6 +405,30 @@ class GalleryProvider extends ChangeNotifier {
   final Set<String> blurryIds = {};
   bool scanDone = false;
   bool _scanCancelled = false;
+  bool _scanPaused = false;
+
+  /// Resumable batch state for the duplicate scan and the index job.
+  /// Persisted after every batch so a crash/close resumes mid-job.
+  JobState? duplicateJob;
+  JobState? indexJob;
+  bool indexing = false;
+  double indexProgress = 0;
+  String indexStatus = '';
+  bool _indexStop = false;
+  bool _indexPaused = false;
+
+  Future<void> _saveJob(JobState job) async {
+    job.updatedAt = DateTime.now().millisecondsSinceEpoch;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('moss_job_${job.type.name}', job.encode());
+  }
+
+  Future<void> _clearJob(MossJobType type) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('moss_job_${type.name}');
+    if (type == MossJobType.duplicates) duplicateJob = null;
+    if (type == MossJobType.index) indexJob = null;
+  }
 
   // ----- free disk space (via platform channel; null = unavailable) -----
   static const _storageChannel = MethodChannel('moss.storage');
@@ -453,10 +509,40 @@ class GalleryProvider extends ChangeNotifier {
     return sorted;
   }
 
-  int get memoryCount => timeline?.memoryIds.length ?? memories.length;
+  /// On-this-day items. Exact same month+day in earlier years; when
+  /// none exist and the catalog is loaded, nearby days (within 3)
+  /// from earlier years, labelled "Around this day" in the UI.
+  /// Respects the home-folder filter, like the rest of Photos,
+  /// because the timeline query already applies it.
+  bool get memoriesAreNearby =>
+      (timeline?.memoryIds.isEmpty ?? true) &&
+      matchMemories(
+        assets,
+        (a) => a.createDateTime,
+        today: DateTime.now(),
+      ).exact.isEmpty;
+
+  int get memoryCount {
+    final ids = timeline?.memoryIds;
+    if (ids != null && ids.isNotEmpty) return ids.length;
+    final matched = matchMemories(
+      assets,
+      (a) => a.createDateTime,
+      today: DateTime.now(),
+    );
+    return matched.exact.length + matched.nearby.length;
+  }
+
   Future<List<AssetEntity>> loadMemories() async {
     final ids = timeline?.memoryIds;
-    if (ids == null) return memories;
+    if (ids == null || ids.isEmpty) {
+      final matched = matchMemories(
+        assets,
+        (a) => a.createDateTime,
+        today: DateTime.now(),
+      );
+      return [...matched.exact, ...matched.nearby];
+    }
     final result = <AssetEntity>[];
     for (var i = 0; i < ids.length; i += pageLength) {
       result.addAll(
@@ -655,6 +741,39 @@ class GalleryProvider extends ChangeNotifier {
     if (hasPermission) {
       await loadLibrary();
     }
+    await _importBackgroundResults();
+  }
+
+  /// Background (WorkManager) runs write results natively; import them
+  /// into notes / duplicate groups on next launch, then clear them.
+  Future<void> _importBackgroundResults() async {
+    final results = await MossJobScheduler.consumeResults();
+    if (results == null) return;
+    final index = results['index'];
+    if (index is Map && index.isNotEmpty) {
+      for (final e in index.entries) {
+        final fields = notes.putIfAbsent(e.key as String, () => {});
+        fields['index'] = [e.value as String];
+      }
+      await _saveNotes();
+      indexStatus = 'Background indexing finished (${index.length} photos).';
+      MossLog().log('job', indexStatus);
+    }
+    final groups = results['duplicates'];
+    if (groups is List && groups.isNotEmpty) {
+      duplicateGroups = [
+        for (final g in groups) List<String>.from(g as List),
+      ];
+      duplicateIds
+        ..clear()
+        ..addAll(duplicateGroups.expand((g) => g));
+      scanDone = true;
+      scanStatus =
+          '${duplicateGroups.length} duplicate groups '
+          '(background scan)';
+      MossLog().log('job', scanStatus);
+    }
+    notifyListeners();
   }
 
   Future<void> requestPermission() async {
@@ -693,7 +812,32 @@ class GalleryProvider extends ChangeNotifier {
   /// button (and a notification) instead of staring at a loading screen
   /// forever. A late success still recovers: [_loadLibraryInner] clears
   /// the error when the first page does arrive.
-  Future<void> loadLibrary() async {
+  Future<void>? _loadInFlight;
+  bool _loadQueued = false;
+
+  /// Coalesced: overlapping refresh triggers (resume + media change +
+  /// tab switch) share one load instead of stacking "Load started"
+  /// entries and duplicate timeline queries. A trigger that arrives
+  /// mid-load queues exactly one follow-up.
+  Future<void> loadLibrary() {
+    final inFlight = _loadInFlight;
+    if (inFlight != null) {
+      _loadQueued = true;
+      return inFlight;
+    }
+    late final Future<void> run;
+    run = _loadLibraryOnce().whenComplete(() async {
+      if (identical(_loadInFlight, run)) _loadInFlight = null;
+      if (_loadQueued && !_closed) {
+        _loadQueued = false;
+        await loadLibrary();
+      }
+    });
+    _loadInFlight = run;
+    return run;
+  }
+
+  Future<void> _loadLibraryOnce() async {
     _loadGen++;
     _sizing = null;
     final gen = _loadGen;
@@ -965,6 +1109,28 @@ class GalleryProvider extends ChangeNotifier {
       await prefs.setString('moss_home_folders_mode', homeFolderMode.name);
     }
     deviceUnlock = prefs.getBool("deviceUnlock") ?? false;
+    notificationsEnabled = prefs.getBool('moss_notifications') ?? true;
+    MossNotifications().enabled = notificationsEnabled;
+    androidAppLock = prefs.getBool('moss_android_app_lock') ?? false;
+    appLockTimeoutMinutes = prefs.getInt('moss_app_lock_timeout') ?? 0;
+    duplicateJob = JobState.decode(
+      MossJobType.duplicates,
+      prefs.getString('moss_job_duplicates'),
+    );
+    indexJob = JobState.decode(
+      MossJobType.index,
+      prefs.getString('moss_job_index'),
+    );
+    if (duplicateJob?.resumable ?? false) {
+      scanStatus =
+          'Duplicate scan paused at ${duplicateJob!.cursor} of '
+          '${duplicateJob!.total}. Resume to continue.';
+    }
+    if (indexJob?.resumable ?? false) {
+      indexStatus =
+          'Indexing paused at ${indexJob!.cursor} of ${indexJob!.total}. '
+          'Resume to continue.';
+    }
     _pinHash = prefs.getString('moss_pin_hash');
     appLock = hasPin && (prefs.getBool("appLock") ?? false);
     ready = true;
@@ -1263,19 +1429,19 @@ class GalleryProvider extends ChangeNotifier {
   /// All three are labelled honestly in the UI; nothing is auto-deleted.
   ///
   /// Only matching byte lengths need a file read. Stop between streams.
-  Future<void> scanDuplicates() async {
+  /// Batch duplicate scan. Processes at most [batchSize] same-size
+  /// candidates per run (0 = all remaining, never the default),
+  /// persists hashes + cursor after every batch, and resumes from
+  /// [duplicateJob] after pause, close or crash instead of restarting.
+  Future<void> scanDuplicates({int batchSize = 250}) async {
     if (scanning) return;
     scanning = true;
     _scanCancelled = false;
+    _scanPaused = false;
     scanDone = false;
-    scanStatus = 'Starting scan…';
-    scanProgress = 0;
-    duplicateGroups = [];
-    duplicateIds.clear();
-    similarIds.clear();
-    blurryIds.clear();
+    scanStatus = 'Starting scan\u2026';
     notifyListeners();
-    MossLog().log('scan', 'Duplicate scan started');
+    MossLog().log('scan', 'Duplicate scan started (batch $batchSize)');
     try {
       final generation = _loadGen;
       await ensureSizes();
@@ -1283,14 +1449,12 @@ class GalleryProvider extends ChangeNotifier {
         throw StateError('Media sizes unavailable. Please retry.');
       }
       final entries = <_ScanEntry>[];
+      blurryIds.clear();
       for (final a in assets) {
-        if (_scanCancelled) break;
         if (a.type != AssetType.image) continue;
         final size = sizes[a.id];
         if (size == null || size <= 0) continue;
         final pixels = math.max(1, a.width * a.height);
-        // Heuristic only: under 0.05 bytes per pixel is unusually small
-        // for a photo of this resolution — likely blurry / low detail.
         if (size / pixels < 0.05) blurryIds.add(a.id);
         entries.add(
           _ScanEntry(
@@ -1301,8 +1465,6 @@ class GalleryProvider extends ChangeNotifier {
           ),
         );
       }
-      // Keep similarity grouping independent of exact-match candidates.
-      final byHash = <String, List<String>>{};
       final byDims = <String, List<(String, int)>>{};
       for (final e in entries) {
         byDims.putIfAbsent(e.dims, () => []).add((e.id, e.size));
@@ -1311,55 +1473,99 @@ class GalleryProvider extends ChangeNotifier {
       for (final e in entries) {
         counts[e.size] = (counts[e.size] ?? 0) + 1;
       }
-      final candidates = entries.where((e) => counts[e.size]! > 1).toList();
-      for (var i = 0; i < candidates.length && !_scanCancelled; i++) {
+      // Deterministic candidate order so a persisted cursor is valid
+      // across restarts even if the catalog order changes.
+      final candidates = entries.where((e) => counts[e.size]! > 1).toList()
+        ..sort((a, b) => a.id.compareTo(b.id));
+      var job = duplicateJob;
+      if (job == null || job.done || job.total != candidates.length) {
+        job = JobState(type: MossJobType.duplicates);
+        duplicateJob = job;
+      }
+      job
+        ..batchSize = batchSize
+        ..total = candidates.length
+        ..paused = false;
+      final limit = batchSize <= 0
+          ? candidates.length
+          : math.min(candidates.length, job.cursor + batchSize);
+      for (var i = job.cursor; i < limit; i++) {
+        if (_scanCancelled || _scanPaused) break;
         final e = candidates[i];
-        try {
-          final file = await e.asset.loadFile();
-          if (_scanCancelled) break;
-          if (file == null) continue;
-          final hash = await sha256.bind(file.openRead()).first;
-          byHash.putIfAbsent(hash.toString(), () => []).add(e.id);
-        } on PlatformException {
-          continue;
-        } on FileSystemException {
-          continue;
+        if (!job.hashes.containsKey(e.id)) {
+          try {
+            final file = await e.asset.loadFile();
+            if (file != null) {
+              final hash = await sha256.bind(file.openRead()).first;
+              job.hashes[e.id] = hash.toString();
+            }
+          } on PlatformException {
+            // Unreadable file: skip it, keep the batch going.
+          } on FileSystemException {
+            // Same: one bad file must not kill the whole scan.
+          }
         }
-        if (i % 20 == 0) {
-          scanProgress = .1 + .9 * (i + 1) / candidates.length;
+        job.cursor = i + 1;
+        if (i % 20 == 0 || i == limit - 1) {
+          scanProgress = candidates.isEmpty
+              ? 1
+              : .1 + .9 * job.cursor / candidates.length;
           scanStatus =
-              'Checking matching sizes · ${i + 1} of ${candidates.length}';
+              'Checking matching sizes \u00b7 ${job.cursor} of '
+              '${candidates.length}';
+          await _saveJob(job);
           notifyListeners();
         }
       }
+      final byHash = <String, List<String>>{};
+      job.hashes.forEach(
+        (id, hash) => byHash.putIfAbsent(hash, () => []).add(id),
+      );
       _finalizeScan(byHash, byDims);
+      job.done = job.cursor >= candidates.length && !_scanCancelled;
+      job.paused = _scanPaused && !job.done;
+      await _saveJob(job);
       if (_scanCancelled) {
         scanStatus =
-            'Stopped — partial results '
+            'Stopped \u2014 partial results '
             '(${duplicateGroups.length} duplicate groups so far)';
+        await _clearJob(MossJobType.duplicates);
+      } else if (_scanPaused) {
+        scanStatus =
+            'Paused at ${job.cursor} of ${candidates.length} \u00b7 '
+            '${duplicateGroups.length} duplicate groups so far. '
+            'Resume to continue.';
+      } else if (!job.done) {
+        scanStatus =
+            'Batch done: ${job.cursor} of ${candidates.length} checked '
+            '\u00b7 ${duplicateGroups.length} duplicate groups so far. '
+            'Run the next batch to continue.';
       } else {
         scanStatus =
-            '${duplicateGroups.length} duplicate groups, ${similarIds.length} similar, ${blurryIds.length} possibly blurry';
+            '${duplicateGroups.length} duplicate groups, '
+            '${similarIds.length} similar, ${blurryIds.length} '
+            'possibly blurry';
+        await _clearJob(MossJobType.duplicates);
       }
     } catch (e) {
       scanStatus = 'Scan failed: $e';
       MossLog().log('scan', 'Scan failed: $e', level: 'error');
+      unawaited(
+        MossNotifications().showJobFailed(
+          'Duplicate scan failed',
+          'Open Moss to retry. Progress so far is saved.',
+        ),
+      );
     } finally {
       scanning = false;
       scanDone = true;
-      scanProgress = _scanCancelled ? scanProgress : 1;
-      if (_scanCancelled) {
-        MossLog().log(
-          'scan',
-          'Scan stopped by user — partial results: '
-              '${duplicateGroups.length} duplicate groups so far',
-        );
-      } else if (!scanStatus.startsWith("Scan failed:")) {
-        MossLog().log(
-          'scan',
-          'Scan finished: ${duplicateGroups.length} duplicate groups, '
-              '${similarIds.length} similar, ${blurryIds.length} possibly blurry',
-        );
+      final job = duplicateJob;
+      scanProgress = job == null || job.done ? 1 : job.progress;
+      if (!scanStatus.startsWith('Scan failed:') &&
+          !_scanCancelled &&
+          !_scanPaused &&
+          (job == null || job.done)) {
+        MossLog().log('scan', 'Scan finished: $scanStatus');
         unawaited(
           MossNotifications().showScanComplete(
             groups: duplicateGroups.length,
@@ -1372,10 +1578,129 @@ class GalleryProvider extends ChangeNotifier {
     }
   }
 
-  /// Cancel a running scan. Results found so far are kept.
+  /// Pause after the current file; progress is persisted for resume.
+  void pauseScan() => _scanPaused = true;
+
+  /// Cancel a running scan and drop its saved progress.
+  /// Results found so far are kept.
   void stopScan() {
     _scanCancelled = true;
   }
+
+  // ----- index job (batch, resumable) -----
+
+  /// Indexes text/objects for images in batches of [batchSize]
+  /// (0 = all remaining). With [onlyIds] null it covers every
+  /// unindexed image in the cached catalog. Progress persists after
+  /// every photo; pause/resume/cancel are supported and a crash or
+  /// close resumes from the saved cursor.
+  Future<void> indexPhotos({
+    int batchSize = 250,
+    List<String>? onlyIds,
+  }) async {
+    if (indexing) return;
+    indexing = true;
+    _indexStop = false;
+    _indexPaused = false;
+    notifyListeners();
+    try {
+      var job = indexJob;
+      final queue = onlyIds ??
+          assets
+              .where(
+                (a) =>
+                    a.type == AssetType.image &&
+                    (notes[a.id]?['index'] ?? const []).isEmpty,
+              )
+              .map((a) => a.id)
+              .toList();
+      if (job == null ||
+          job.done ||
+          (onlyIds != null && job.queueIds.join(',') != onlyIds.join(','))) {
+        job = JobState(
+          type: MossJobType.index,
+          queueIds: onlyIds ?? queue,
+        );
+        indexJob = job;
+      }
+      final ids = job.queueIds.isNotEmpty ? job.queueIds : queue;
+      job
+        ..batchSize = batchSize
+        ..total = ids.length
+        ..paused = false;
+      final byIdMap = {for (final a in assets) a.id: a};
+      final limit = batchSize <= 0
+          ? ids.length
+          : math.min(ids.length, job.cursor + batchSize);
+      for (var i = job.cursor; i < limit; i++) {
+        if (_indexStop || _indexPaused) break;
+        final id = ids[i];
+        final asset = byIdMap[id];
+        if (asset != null && !job.processedIds.contains(id)) {
+          try {
+            final file = await asset.loadFile();
+            if (file != null) {
+              final text = await Vault.channel.invokeMethod<String>(
+                'index',
+                {'path': file.path},
+              );
+              await annotate([asset], 'index', text ?? '');
+            }
+          } catch (_) {
+            // One unreadable photo must not kill the batch.
+          }
+          job.processedIds.add(id);
+        }
+        job.cursor = i + 1;
+        indexProgress = ids.isEmpty ? 1 : job.cursor / ids.length;
+        indexStatus = 'Indexing ${job.cursor} of ${ids.length}';
+        await _saveJob(job);
+        notifyListeners();
+      }
+      job.done = job.cursor >= ids.length && !_indexStop;
+      job.paused = _indexPaused && !job.done;
+      await _saveJob(job);
+      if (_indexStop) {
+        indexStatus =
+            'Indexing stopped at ${job.cursor} of ${ids.length}. '
+            'Indexed photos stay searchable.';
+        await _clearJob(MossJobType.index);
+      } else if (_indexPaused) {
+        indexStatus =
+            'Indexing paused at ${job.cursor} of ${ids.length}. '
+            'Resume to continue.';
+      } else if (!job.done) {
+        indexStatus =
+            'Batch done: ${job.cursor} of ${ids.length} indexed. '
+            'Run the next batch to continue.';
+      } else {
+        indexStatus = 'Indexing finished (${ids.length} photos).';
+        await _clearJob(MossJobType.index);
+        unawaited(
+          MossNotifications().showJobComplete(
+            'Indexing finished',
+            '${ids.length} photos are now searchable by text and objects.',
+          ),
+        );
+      }
+      MossLog().log('job', indexStatus);
+    } catch (e) {
+      indexStatus = 'Indexing failed: $e';
+      MossLog().log('job', indexStatus, level: 'error');
+      unawaited(
+        MossNotifications().showJobFailed(
+          'Indexing failed',
+          'Open Moss to retry. Progress so far is saved.',
+        ),
+      );
+    } finally {
+      indexing = false;
+      notifyListeners();
+    }
+  }
+
+  void pauseIndex() => _indexPaused = true;
+  void stopIndex() => _indexStop = true;
 
   void _finalizeScan(
     Map<String, List<String>> byHash,

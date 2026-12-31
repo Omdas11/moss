@@ -1,6 +1,6 @@
 import 'screens/app_gate.dart';
 
-import 'dart:ui';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -32,7 +32,7 @@ void main() {
     );
     FlutterError.presentError(details);
   };
-  PlatformDispatcher.instance.onError = (error, stack) {
+  ui.PlatformDispatcher.instance.onError = (error, stack) {
     MossLog().log('error', 'Uncaught error: $error', level: 'error');
     return true;
   };
@@ -209,6 +209,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
         }
       },
       child: Scaffold(
+        extendBody: true,
         body: ValueListenableBuilder<int>(
           valueListenable: MossErrorRecovery.tick,
           builder: (_, tick, _) => IndexedStack(
@@ -221,8 +222,11 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
           ),
         ),
         bottomNavigationBar: selecting
-            ? const SelectionActionBar()
-            : NavigationBar(
+            ? const _FloatingDock(child: SelectionActionBar())
+            : _FloatingDock(
+                child: NavigationBar(
+                  backgroundColor: Colors.transparent,
+                  elevation: 0,
                 selectedIndex: _index,
                 onDestinationSelected: _select,
                 destinations: const [
@@ -246,6 +250,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                     label: 'Search',
                   ),
                 ],
+                ),
               ),
       ),
     );
@@ -313,6 +318,40 @@ class _CatalogPlaceholder extends StatelessWidget {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+
+/// Floating semi-transparent navigation dock: content scrolls behind
+/// it, blur keeps labels readable. Selection bar uses the same dock.
+class _FloatingDock extends StatelessWidget {
+  const _FloatingDock({required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(28),
+          child: BackdropFilter(
+            filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainer.withValues(alpha: .78),
+                borderRadius: BorderRadius.circular(28),
+                border: Border.all(
+                  color: scheme.outlineVariant.withValues(alpha: .5),
+                ),
+              ),
+              child: child,
+            ),
+          ),
+        ),
       ),
     );
   }

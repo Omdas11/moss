@@ -142,6 +142,62 @@ class MainActivity : FlutterActivity() {
                 result.notImplemented()
             }
         }
+        // Scheduled batch jobs (WorkManager, inexact by design) and
+        // background result import. Fully offline.
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "moss.jobs",
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "schedule" -> {
+                    val type = call.argument<String>("type") ?: ""
+                    val at = call.argument<Number>("atMillis")?.toLong() ?: 0L
+                    MossJobWorker.enqueue(
+                        this, type,
+                        call.argument<Int>("batchSize") ?: 250,
+                        call.argument<Boolean>("chargingOnly") == true,
+                        call.argument<Boolean>("idleOnly") == true,
+                        call.argument<Boolean>("notify") != false,
+                        (at - System.currentTimeMillis()).coerceAtLeast(0L),
+                    )
+                    result.success(true)
+                }
+                "cancel" -> {
+                    MossJobWorker.cancel(
+                        this, call.argument<String>("type") ?: "",
+                    )
+                    result.success(null)
+                }
+                "consumeResults" -> {
+                    val out = HashMap<String, Any>()
+                    val indexFile = java.io.File(filesDir, "moss_index_results.jsonl")
+                    if (indexFile.exists()) {
+                        val index = HashMap<String, String>()
+                        indexFile.readLines().forEach { line ->
+                            if (line.isNotBlank()) {
+                                val obj = org.json.JSONObject(line)
+                                index[obj.getString("id")] = obj.getString("text")
+                            }
+                        }
+                        if (index.isNotEmpty()) out["index"] = index
+                        indexFile.delete()
+                    }
+                    val dupFile = java.io.File(filesDir, "moss_dup_results.json")
+                    if (dupFile.exists()) {
+                        val groups = org.json.JSONArray(dupFile.readText())
+                        val list = ArrayList<List<String>>()
+                        for (i in 0 until groups.length()) {
+                            val group = groups.getJSONArray(i)
+                            list.add(List(group.length()) { group.getString(it) })
+                        }
+                        if (list.isNotEmpty()) out["duplicates"] = list
+                        dupFile.delete()
+                    }
+                    result.success(out)
+                }
+                else -> result.notImplemented()
+            }
+        }
         // Local notifications only: completion/failure events, no server.
         // Framework APIs only (NotificationManager) — no extra dependency.
         MethodChannel(

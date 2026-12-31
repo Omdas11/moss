@@ -5,6 +5,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
 
+import 'services/jobs.dart';
+import 'services/notifications.dart';
 import 'services/thumbnail.dart';
 
 import 'package:provider/provider.dart';
@@ -362,7 +364,7 @@ class SelectionActionBar extends StatelessWidget {
     final gallery = context.watch<GalleryProvider>();
     final scheme = Theme.of(context).colorScheme;
     return Material(
-      color: scheme.surfaceContainer,
+      color: Colors.transparent,
       child: SafeArea(
         top: false,
         child: Row(
@@ -929,5 +931,343 @@ Widget _thumbnailFrame(
     duration: const Duration(milliseconds: 100),
     builder: (_, value, child) => Opacity(opacity: value, child: child),
     child: child,
+  );
+}
+
+/// Circular-reveal theme change: a circle of the new theme's
+/// background grows from the tap point while the theme switches
+/// underneath. Skipped entirely with reduced motion.
+void circularThemeReveal(
+  BuildContext context, {
+  required Offset origin,
+  required Color color,
+  required VoidCallback apply,
+}) {
+  if (MediaQuery.disableAnimationsOf(context)) {
+    apply();
+    return;
+  }
+  final overlay = Overlay.of(context);
+  late final OverlayEntry entry;
+  entry = OverlayEntry(
+    builder: (_) => _CircleReveal(
+      origin: origin,
+      color: color,
+      onDone: () => entry.remove(),
+    ),
+  );
+  overlay.insert(entry);
+  apply();
+}
+
+class _CircleReveal extends StatefulWidget {
+  const _CircleReveal({
+    required this.origin,
+    required this.color,
+    required this.onDone,
+  });
+  final Offset origin;
+  final Color color;
+  final VoidCallback onDone;
+  @override
+  State<_CircleReveal> createState() => _CircleRevealState();
+}
+
+class _CircleRevealState extends State<_CircleReveal>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 450),
+  )..forward().whenComplete(widget.onDone);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final maxRadius = [
+      widget.origin,
+      Offset(size.width, 0),
+      Offset(0, size.height),
+      Offset(size.width, size.height),
+    ].map((c) => (c - widget.origin).distance).reduce(math.max);
+    return IgnorePointer(
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (_, _) {
+          final t = Curves.easeOutCubic.transform(_controller.value);
+          return CustomPaint(
+            size: size,
+            painter: _CirclePainter(
+              widget.origin,
+              maxRadius * t,
+              widget.color.withValues(alpha: 1 - t * t),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _CirclePainter extends CustomPainter {
+  const _CirclePainter(this.origin, this.radius, this.color);
+  final Offset origin;
+  final double radius;
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawCircle(origin, radius, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_CirclePainter old) =>
+      old.radius != radius || old.color != color;
+}
+
+/// Static moss backdrop behind the Photos grid: soft gradient plus
+/// low mounds along the bottom. Painted once (RepaintBoundary, no
+/// timers), subtle in light, dark and pure-black themes.
+class MossBackdrop extends StatelessWidget {
+  const MossBackdrop({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return IgnorePointer(
+      child: RepaintBoundary(
+        child: CustomPaint(
+          painter: _MossBackdropPainter(scheme),
+          child: const SizedBox.expand(),
+        ),
+      ),
+    );
+  }
+}
+
+class _MossBackdropPainter extends CustomPainter {
+  const _MossBackdropPainter(this.scheme);
+  final ColorScheme scheme;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            scheme.surface,
+            Color.alphaBlend(
+              scheme.primary.withValues(alpha: .10),
+              scheme.surface,
+            ),
+          ],
+        ).createShader(rect),
+    );
+    final mound = Paint()
+      ..color = scheme.primary.withValues(
+        alpha: scheme.brightness == Brightness.dark ? .10 : .14,
+      );
+    for (final (cx, w, h) in [
+      (.18, .75, .16),
+      (.55, .85, .22),
+      (.92, .70, .13),
+    ]) {
+      canvas.drawArc(
+        Rect.fromCenter(
+          center: Offset(size.width * cx, size.height),
+          width: size.width * w,
+          height: size.height * h * 2,
+        ),
+        math.pi,
+        math.pi,
+        true,
+        mound,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_MossBackdropPainter old) => old.scheme != scheme;
+}
+
+/// Batch/schedule options for the duplicate scan and index jobs:
+/// batch size, run one batch now, or schedule a background run at a
+/// chosen time with charging/idle constraints. Scheduling is inexact
+/// (WorkManager) and says so.
+Future<void> showJobOptionsSheet(
+  BuildContext context, {
+  required MossJobType type,
+  required Future<void> Function(int batchSize) runBatch,
+}) async {
+  final gallery = context.read<GalleryProvider>();
+  var batchSize = 250;
+  var chargingOnly = true;
+  var idleOnly = false;
+  TimeOfDay time = const TimeOfDay(hour: 2, minute: 0);
+  await showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (sheet) => StatefulBuilder(
+      builder: (sheet, setSheetState) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                type.label,
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Runs in batches so the phone stays cool and responsive. '
+                'Progress is saved after every batch: pause, close the app '
+                'or crash, and it resumes instead of restarting.',
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Photos per batch',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final n in kBatchSizes)
+                    ChoiceChip(
+                      label: Text(batchSizeLabel(n)),
+                      selected: batchSize == n,
+                      onSelected: (_) => setSheetState(() => batchSize = n),
+                    ),
+                ],
+              ),
+              if (batchSize == 0)
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(
+                    'All at once can slow or heat the phone on a large '
+                    'library. A batch size is recommended.',
+                  ),
+                ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: () {
+                    Navigator.pop(sheet);
+                    runBatch(batchSize);
+                  },
+                  icon: const Icon(Icons.play_arrow_rounded),
+                  label: Text(
+                    batchSize == 0
+                        ? 'Run all now'
+                        : 'Run next batch ($batchSize)',
+                  ),
+                ),
+              ),
+              const Divider(height: 32),
+              const Text(
+                'Or run in the background',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 8),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.schedule_rounded),
+                title: const Text('Start time'),
+                subtitle: Text(
+                  '${time.format(sheet)} - Android may start later '
+                  '(inexact, no exact-alarm permission)',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () async {
+                  final picked = await showTimePicker(
+                    context: sheet,
+                    initialTime: time,
+                  );
+                  if (picked != null) {
+                    setSheetState(() => time = picked);
+                  }
+                },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Only while charging'),
+                value: chargingOnly,
+                onChanged: (v) => setSheetState(() => chargingOnly = v),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Only while idle'),
+                value: idleOnly,
+                onChanged: (v) => setSheetState(() => idleOnly = v),
+              ),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    if (gallery.notificationsEnabled) {
+                      await MossNotifications().requestPermission();
+                    }
+                    final at = nextRunAt(
+                      DateTime.now(),
+                      time.hour,
+                      time.minute,
+                    );
+                    final ok = await MossJobScheduler.schedule(
+                      type: type,
+                      at: at,
+                      batchSize: batchSize,
+                      chargingOnly: chargingOnly,
+                      idleOnly: idleOnly,
+                      notify: gallery.notificationsEnabled,
+                    );
+                    if (!sheet.mounted) return;
+                    Navigator.pop(sheet);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          ok
+                              ? 'Scheduled for about ${time.format(context)}. '
+                                    'Batches continue in the background; '
+                                    'results appear when you open Moss.'
+                              : 'Could not schedule. Run a batch now instead.',
+                        ),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.bedtime_outlined),
+                  label: const Text('Schedule background run'),
+                ),
+              ),
+              TextButton(
+                onPressed: () async {
+                  await MossJobScheduler.cancel(type);
+                  if (!sheet.mounted) return;
+                  Navigator.pop(sheet);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Scheduled run cancelled.'),
+                    ),
+                  );
+                },
+                child: const Text('Cancel scheduled run'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
   );
 }

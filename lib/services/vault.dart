@@ -9,6 +9,17 @@ class Vault {
   static final blocked = <String>{};
   static Future<void> _queue = Future.value();
   static Future<void> shield(bool on) => channel.invokeMethod('shield', on);
+  /// True when a device PIN/pattern/password (and optionally
+  /// biometric) is enrolled, so Android app lock can be enabled.
+  static Future<bool> deviceLockAvailable() async {
+    try {
+      return await channel.invokeMethod<bool>('deviceLockAvailable') ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<bool> authenticate() async {
     try {
       return await channel.invokeMethod<bool>('auth') ?? false;

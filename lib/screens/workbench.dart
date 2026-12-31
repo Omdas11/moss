@@ -16,6 +16,8 @@ import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../providers/gallery_provider.dart';
+import '../services/jobs.dart';
+import '../widgets.dart';
 import '../services/vault.dart';
 import 'private_tools.dart';
 import 'viewer_screen.dart';
@@ -81,6 +83,19 @@ Future<void> runSelectionTool(
 ) async {
   final g = context.read<GalleryProvider>();
   final photos = items.where((a) => a.type == AssetType.image).toList();
+  if (action == 'Index text and objects') {
+    // Batch job with pause/resume/schedule instead of running the
+    // whole selection at once (2.4.1).
+    await showJobOptionsSheet(
+      context,
+      type: MossJobType.index,
+      runBatch: (batchSize) => g.indexPhotos(
+        batchSize: batchSize,
+        onlyIds: photos.map((a) => a.id).toList(),
+      ),
+    );
+    return;
+  }
   await task(context, () async {
     if (action == 'Voice note') {
       const voice = MethodChannel('moss.voice');
