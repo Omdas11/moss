@@ -10,7 +10,6 @@ import '../providers/gallery_provider.dart';
 import '../services/jobs.dart';
 import '../widgets.dart';
 import 'viewer_screen.dart';
-import 'workbench.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class SearchScreen extends StatefulWidget {

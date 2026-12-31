@@ -363,7 +363,6 @@ class SelectionActionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final gallery = context.watch<GalleryProvider>();
-    final scheme = Theme.of(context).colorScheme;
     return Material(
       color: Colors.transparent,
       child: SafeArea(
