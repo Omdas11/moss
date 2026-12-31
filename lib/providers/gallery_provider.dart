@@ -172,6 +172,22 @@ class GallerySelection {
   final pinned = <String, AssetEntity>{};
 }
 
+/// Derived Albums data, cached in [GalleryProvider.albumsSummary].
+class AlbumsSummary {
+  const AlbumsSummary({
+    required this.videos,
+    required this.screenshots,
+    required this.covers,
+    required this.folders,
+    required this.months,
+  });
+  final int videos;
+  final int screenshots;
+  final Map<String, AssetEntity> covers;
+  final List<MapEntry<String, int>> folders;
+  final List<MapEntry<(int, int), int>> months;
+}
+
 class GalleryProvider extends ChangeNotifier {
   bool ready = false, appLock = false;
   Future<void> setAppLock(bool v) async {
@@ -388,6 +404,44 @@ class GalleryProvider extends ChangeNotifier {
       ..sort((a, b) => b.createDateTime.compareTo(a.createDateTime));
   }
 
+  AlbumsSummary? _albumsSummary;
+
+  /// Folder/month counts and covers for Albums, computed once per
+  /// catalog change instead of on every build (Phase 1).
+  AlbumsSummary get albumsSummary {
+    final cached = _albumsSummary;
+    if (cached != null) return cached;
+    var videos = 0;
+    var screenshots = 0;
+    final covers = <String, AssetEntity>{};
+    final folderCounts = <String, int>{};
+    final monthCounts = <(int, int), int>{};
+    for (final a in assets) {
+      if (a.type == AssetType.video) videos++;
+      if (_isScreenshot(a)) screenshots++;
+      final f = folderOf(a);
+      covers.putIfAbsent(f, () => a);
+      folderCounts[f] = (folderCounts[f] ?? 0) + 1;
+      final k = (a.createDateTime.year, a.createDateTime.month);
+      monthCounts[k] = (monthCounts[k] ?? 0) + 1;
+    }
+    final folders = folderCounts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final months = monthCounts.entries.toList()
+      ..sort(
+        (a, b) => b.key.$1 != a.key.$1
+            ? b.key.$1.compareTo(a.key.$1)
+            : b.key.$2.compareTo(a.key.$2),
+      );
+    return _albumsSummary = AlbumsSummary(
+      videos: videos,
+      screenshots: screenshots,
+      covers: covers,
+      folders: folders,
+      months: months,
+    );
+  }
+
   /// Months present in the library, newest first, as (year, month).
   List<(int, int)> get availableMonths {
     if (timeline != null && timeline!.months.isNotEmpty)
@@ -599,6 +653,7 @@ class GalleryProvider extends ChangeNotifier {
   Timer? _changeTimer;
   bool _closed = false;
   bool _catalogWanted = false;
+  bool _catalogStale = false;
   bool catalogReady = false;
   String? catalogError;
   int _catalogGen = 0;
@@ -642,9 +697,17 @@ class GalleryProvider extends ChangeNotifier {
       sizesUnavailable = false;
       _purgeExpiredTrash();
     }
-    if (_catalogWanted &&
-        (!catalogReady || (changed && !_matchesCatalog(next))))
+    if (catalogReady && changed && !_matchesCatalog(next)) {
+      // Media changed under a cached catalog: refresh now if a catalog
+      // screen is showing, otherwise mark stale and refresh on return.
+      if (_catalogWanted) {
+        unawaited(loadCatalog());
+      } else {
+        _catalogStale = true;
+      }
+    } else if (_catalogWanted && !catalogReady) {
       unawaited(loadCatalog());
+    }
     notifyListeners();
     if (!_listening) {
       _listening = true;
@@ -705,6 +768,8 @@ class GalleryProvider extends ChangeNotifier {
           timeline = null;
           assets = [];
           catalogReady = false;
+          _catalogStale = false;
+          _albumsSummary = null;
           _pinned.clear();
           selected.clear();
           loadingMore = false;
@@ -716,19 +781,16 @@ class GalleryProvider extends ChangeNotifier {
     });
   }
 
+  /// Albums/Search ask for the catalog; Photos releases it. The loaded
+  /// catalog stays cached across tab switches (Phase 1) and is only
+  /// reloaded when media changed while it was cached ([_catalogStale])
+  /// or on an explicit [loadCatalog] retry.
   void needCatalog(bool value) {
     _catalogWanted = value;
-    if (!value) {
-      if (timeline != null) {
-        _catalogGen++;
-        catalogReady = false;
-        assets = [];
-        catalogError = null;
-        loadingMore = false;
-      }
-      return;
-    }
-    if (timeline != null && !catalogReady && !loadingMore)
+    if (!value) return;
+    if (timeline != null &&
+        (!catalogReady || _catalogStale) &&
+        !loadingMore)
       unawaited(loadCatalog());
   }
 
@@ -736,12 +798,15 @@ class GalleryProvider extends ChangeNotifier {
     final gen = ++_catalogGen;
     loadingMore = true;
     catalogError = null;
+    notifyListeners();
     try {
       final token = RootIsolateToken.instance!;
       final records = await compute(_catalog, token);
       if (gen != _catalogGen) return;
       assets = records;
       catalogReady = true;
+      _catalogStale = false;
+      _albumsSummary = null;
     } catch (e) {
       if (gen == _catalogGen) catalogError = 'Could not read the library.';
     } finally {
@@ -964,6 +1029,7 @@ class GalleryProvider extends ChangeNotifier {
   void _added(AssetEntity saved) {
     if (catalogReady) {
       assets.removeWhere((a) => a.id == saved.id);
+      _albumsSummary = null;
       assets.insert(0, saved);
     }
     notifyListeners();
@@ -973,6 +1039,7 @@ class GalleryProvider extends ChangeNotifier {
   Future<void> _removed(Set<String> ids) async {
     if (ids.isEmpty) return;
     assets.removeWhere((a) => ids.contains(a.id));
+    _albumsSummary = null;
     favourites.removeAll(ids);
     selected.removeAll(ids);
     for (final id in ids) {
@@ -1296,6 +1363,7 @@ class GalleryProvider extends ChangeNotifier {
       return false;
     }
     assets.removeWhere((a) => a.id == asset.id);
+    _albumsSummary = null;
     favourites.remove(asset.id);
     selected.remove(asset.id);
     _pinned.remove(asset.id);

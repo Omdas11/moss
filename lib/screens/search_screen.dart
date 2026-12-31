@@ -132,12 +132,8 @@ class _SearchScreenState extends State<SearchScreen> {
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                   for (final date
-                      in gallery.assets
-                          .map(
-                            (a) =>
-                                (a.createDateTime.year, a.createDateTime.month),
-                          )
-                          .toSet()
+                      in gallery.albumsSummary.months
+                          .map((e) => e.key)
                           .take(12))
                     ListTile(
                       contentPadding: EdgeInsets.zero,

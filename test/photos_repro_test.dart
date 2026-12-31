@@ -106,7 +106,7 @@ void main() {
     expect(tester.takeException(), isNull);
     // Header + counts visible.
     expect(find.text('Moss'), findsOneWidget);
-    expect(find.text('Build 7'), findsOneWidget);
+    expect(find.text('Build 7'), findsNothing);
     // Date headers visible.
     expect(find.textContaining('Nov 2026'), findsWidgets);
     // No blank-screen states.

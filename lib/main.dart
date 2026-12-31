@@ -9,6 +9,7 @@ import 'providers/gallery_provider.dart';
 import 'providers/theme_provider.dart';
 import 'screens/albums_screen.dart';
 import 'screens/photos_screen.dart';
+import 'screens/profile_screen.dart';
 import 'widgets.dart';
 import 'screens/search_screen.dart';
 import 'services/diagnostics.dart';
@@ -181,13 +182,10 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
       (g) => (g.timeline != null && !g.catalogReady, g.catalogError),
     );
     final secondary = state.$1
-        ? Center(
-            child: state.$2 == null
-                ? const CircularProgressIndicator()
-                : TextButton(
-                    onPressed: context.read<GalleryProvider>().loadCatalog,
-                    child: const Text('Retry loading library'),
-                  ),
+        ? _CatalogPlaceholder(
+            title: _index == 2 ? 'Search' : 'Albums',
+            error: state.$2,
+            onRetry: context.read<GalleryProvider>().loadCatalog,
           )
         : switch (_index) {
             1 => AlbumsScreen(onGoToPhotos: _goToPhotos),
@@ -242,6 +240,72 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                   ),
                 ],
               ),
+      ),
+    );
+  }
+}
+
+/// Shown while the Albums/Search catalog loads: the tab title and layout
+/// appear at once with placeholder tiles, instead of a full-tab spinner
+/// (Phase 1). After the first load the catalog is cached, so switching
+/// tabs does not show this again unless the media changed.
+class _CatalogPlaceholder extends StatelessWidget {
+  const _CatalogPlaceholder({
+    required this.title,
+    required this.error,
+    required this.onRetry,
+  });
+
+  final String title;
+  final String? error;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(title: Text(title), actions: const [SettingsButton()]),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (error == null) const LinearProgressIndicator(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: Text(
+              error ?? 'Loading your library…',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+          ),
+          if (error != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: FilledButton(
+                onPressed: onRetry,
+                child: const Text('Retry loading library'),
+              ),
+            )
+          else
+            Expanded(
+              child: GridView.builder(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate:
+                    const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 2,
+                      crossAxisSpacing: 12,
+                      mainAxisSpacing: 16,
+                      childAspectRatio: 1.4,
+                    ),
+                itemCount: 6,
+                itemBuilder: (_, _) => DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

@@ -22,40 +22,14 @@ class AlbumsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final gallery = context.watch<GalleryProvider>();
     final scheme = Theme.of(context).colorScheme;
-    final videos = gallery.assets
-        .where((a) => a.type == AssetType.video)
-        .length;
-    final screenshots = gallery.assets
-        .where(
-          (a) =>
-              (a.relativePath ?? '').toLowerCase().contains('screenshot') ||
-              (a.title ?? '').toLowerCase().contains('screenshot'),
-        )
-        .length;
-
-    // Folders with counts.
-    final covers = <String, AssetEntity>{};
-    final folderCounts = <String, int>{};
-    for (final a in gallery.assets) {
-      final f = gallery.folderOf(a);
-      covers.putIfAbsent(f, () => a);
-      folderCounts[f] = (folderCounts[f] ?? 0) + 1;
-    }
-    final folders = folderCounts.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-
-    // Months with counts.
-    final monthCounts = <(int, int), int>{};
-    for (final a in gallery.assets) {
-      final k = (a.createDateTime.year, a.createDateTime.month);
-      monthCounts[k] = (monthCounts[k] ?? 0) + 1;
-    }
-    final months = monthCounts.entries.toList()
-      ..sort(
-        (a, b) => b.key.$1 != a.key.$1
-            ? b.key.$1.compareTo(a.key.$1)
-            : b.key.$2.compareTo(a.key.$2),
-      );
+    // Counts, covers and grouping are cached in the provider and only
+    // recomputed when the catalog changes (Phase 1).
+    final summary = gallery.albumsSummary;
+    final videos = summary.videos;
+    final screenshots = summary.screenshots;
+    final covers = summary.covers;
+    final folders = summary.folders;
+    final months = summary.months;
 
     final scale = MediaQuery.textScalerOf(context).scale(14);
     final tools = <(IconData, String, VoidCallback)>[

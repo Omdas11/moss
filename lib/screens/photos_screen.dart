@@ -9,7 +9,6 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/gallery_provider.dart';
-import '../services/diagnostics.dart';
 import '../widgets.dart';
 import 'viewer_screen.dart';
 
@@ -144,7 +143,11 @@ class _PhotosScreenState extends State<PhotosScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.photo_library_outlined, size: 48, color: scheme.primary),
+            const SizedBox(
+              width: 220,
+              height: 56,
+              child: Meadow(animate: false),
+            ),
             const SizedBox(height: 16),
             const Text('No photos or videos found on this device.'),
             TextButton(
@@ -182,19 +185,6 @@ class _PhotosScreenState extends State<PhotosScreen> {
             CustomScrollView(
               controller: _scroll,
               slivers: [
-                SliverToBoxAdapter(
-                  child: ListenableBuilder(
-                    listenable: _scroll,
-                    builder: (_, _) => SizedBox(
-                      height: 56,
-                      child: Meadow(
-                        animate:
-                            !selecting &&
-                            (!_scroll.hasClients || _scroll.offset <= 0),
-                      ),
-                    ),
-                  ),
-                ),
                 if (gallery.error != null)
                   SliverToBoxAdapter(
                     child: ListTile(
@@ -286,27 +276,6 @@ class _PhotosScreenState extends State<PhotosScreen> {
                       style: MossStyle.wordmark,
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  if (MediaQuery.textScalerOf(context).scale(12) < 20 ||
-                      MediaQuery.sizeOf(context).width >= 390)
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: scheme.primaryContainer,
-                        borderRadius: BorderRadius.circular(9),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
-                        ),
-                        child: Text(
-                          'Build $kMossBuild',
-                          style: MossStyle.caption.copyWith(
-                            color: scheme.onPrimaryContainer,
-                          ),
-                        ),
-                      ),
-                    ),
                   const Spacer(),
                   PopupMenuButton<String>(
                     tooltip: 'Sort, filter and view',
