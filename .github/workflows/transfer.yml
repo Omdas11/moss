@@ -1,0 +1,22 @@
+name: Verify Phase 2 build for local signing
+on:
+  push:
+    branches: [distribution-v2.2.0-unstable.1]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/Omdas11/moss/actions/artifacts/18307770066/zip > phase2.zip
+          echo 'f40ffaddbcaf37cb085978ac3cdf859f4a94764fd6745323941a946fdba6551f  phase2.zip' | sha256sum -c -
+          git config user.name github-actions[bot]
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add phase2.zip
+          git commit -m 'Transfer verified ARM64 CI artifact for local signing'
+          git push
