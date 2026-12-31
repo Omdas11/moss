@@ -146,6 +146,98 @@ class AssetThumb extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    // The common timeline cell paints just the image. Avoid a per-tile
+    // material, clip, background and overlay stack on a fast fling.
+    Widget tile = LayoutBuilder(
+      builder: (context, constraints) => Image(
+        image: GridThumbnail(
+          asset,
+          thumbnailBucket(
+            constraints.maxWidth * MediaQuery.devicePixelRatioOf(context),
+          ),
+        ),
+        fit: BoxFit.cover,
+        filterQuality: FilterQuality.low,
+        excludeFromSemantics: true,
+        frameBuilder: _thumbnailFrame,
+        errorBuilder: (_, _, _) => ColoredBox(
+          color: scheme.surfaceContainerHighest,
+          child: const Icon(Icons.broken_image),
+        ),
+      ),
+    );
+    if (asset.type == AssetType.video || selected || isFavourite) {
+      tile = Stack(
+        fit: StackFit.expand,
+        children: [
+          tile,
+          if (asset.type == AssetType.video)
+            Positioned(
+              right: 4,
+              left: 4,
+              bottom: 4,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.black54,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.play_arrow,
+                        size: 12,
+                        color: Colors.white,
+                      ),
+                      const SizedBox(width: 2),
+                      Text(
+                        _duration(asset.duration),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          if (isFavourite)
+            const Positioned(
+              left: 4,
+              top: 4,
+              child: Icon(Icons.favorite, size: 16, color: Colors.red),
+            ),
+          if (selected)
+            Container(
+              color: scheme.primary.withValues(alpha: 0.35),
+              child: Align(
+                alignment: Alignment.topRight,
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: AnimatedScale(
+                    scale: selected ? 1 : 0,
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOutBack,
+                    child: CircleAvatar(
+                      radius: 12,
+                      backgroundColor: scheme.primary,
+                      child: const Icon(
+                        Icons.check,
+                        size: 16,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      );
+    }
     return Semantics(
       label:
           '${asset.type == AssetType.video ? "Video" : "Photo"}, ${asset.title ?? GalleryProvider.formatDate(asset.createDateTime)}',
@@ -154,99 +246,12 @@ class AssetThumb extends StatelessWidget {
       child: GestureDetector(
         onTap: onTap,
         onLongPress: onLongPress,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(borderRadius),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              Container(color: scheme.surfaceContainerHighest),
-              LayoutBuilder(
-                builder: (context, constraints) => Image(
-                  image: GridThumbnail(
-                    asset,
-                    thumbnailBucket(
-                      constraints.maxWidth *
-                          MediaQuery.devicePixelRatioOf(context),
-                    ),
-                  ),
-                  fit: BoxFit.cover,
-                  frameBuilder: _thumbnailFrame,
-                  errorBuilder: (context, error, stackTrace) => Container(
-                    color: scheme.surfaceContainerHighest,
-                    child: const Icon(Icons.broken_image),
-                  ),
-                ),
+        child: borderRadius == 0
+            ? tile
+            : ClipRRect(
+                borderRadius: BorderRadius.circular(borderRadius),
+                child: tile,
               ),
-              if (asset.type == AssetType.video)
-                Positioned(
-                  right: 4,
-                  left: 4,
-                  bottom: 4,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.black54,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.play_arrow,
-                            size: 12,
-                            color: Colors.white,
-                          ),
-                          const SizedBox(width: 2),
-                          Text(
-                            _duration(asset.duration),
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 10,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              if (isFavourite)
-                const Positioned(
-                  left: 4,
-                  top: 4,
-                  child: Icon(Icons.favorite, size: 16, color: Colors.red),
-                ),
-              if (selected)
-                Container(
-                  color: scheme.primary.withValues(alpha: 0.35),
-                  child: Align(
-                    alignment: Alignment.topRight,
-                    child: Padding(
-                      padding: const EdgeInsets.all(6),
-                      child: AnimatedScale(
-                        scale: selected ? 1 : 0,
-                        duration: const Duration(milliseconds: 180),
-                        curve: Curves.easeOutBack,
-                        child: CircleAvatar(
-                          radius: 12,
-                          backgroundColor: scheme.primary,
-                          child: const Icon(
-                            Icons.check,
-                            size: 16,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
       ),
     );
   }
@@ -740,7 +745,10 @@ Widget _thumbnailFrame(
   int? frame,
   bool sync,
 ) {
-  if (frame == null) return child;
+  if (frame == null)
+    return ColoredBox(
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+    );
   final gallery = context.read<GalleryProvider>();
   if (gallery.timingThumbnail) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -758,7 +766,10 @@ Widget _thumbnailFrame(
       }
     });
   }
-  if (sync || MediaQuery.disableAnimationsOf(context)) return child;
+  if (sync ||
+      MediaQuery.disableAnimationsOf(context) ||
+      Scrollable.maybeOf(context)?.position.isScrollingNotifier.value == true)
+    return child;
   return TweenAnimationBuilder<double>(
     tween: Tween(begin: 0, end: 1),
     duration: const Duration(milliseconds: 100),

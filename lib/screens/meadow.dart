@@ -71,8 +71,12 @@ class _MeadowState extends State<Meadow> with WidgetsBindingObserver {
         child: ClipRect(
           child: CustomPaint(
             painter: _Bank(c),
-            foregroundPainter: _Lights(_phase),
-            child: const SizedBox.expand(),
+            child: RepaintBoundary(
+              child: CustomPaint(
+                painter: _Lights(_phase),
+                child: const SizedBox.expand(),
+              ),
+            ),
           ),
         ),
       ),
