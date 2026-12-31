@@ -45,4 +45,15 @@ Initial load used 48 records. Nine jumps across the timeline requested 11 distin
 
 ## Android validation
 
-An ADB device was unavailable. Install the Phase 2 build on a test phone, grant permission and open Photos. Check Profile → Diagnostics & logs for the performance entry “First Photos thumbnail after permission”. It measures from starting the permitted library load until a decoded thumbnail in the viewport completes a Flutter frame. Use DevTools in profile mode to check fling jank and CPU on the same 10,000+ asset phone. Verify revocation, limited access, rotation, new media, filters and edits during scrolling.
+The [Android 11 emulator run](https://github.com/Omdas11/moss/actions/runs/52905765898) used the Phase 2 implementation at 79af153, built in x86_64 release mode with extra timing logs. MediaStore confirmed 10,000 synthetic solid-colour 640×480 JPEGs in one folder. Each trial force-stopped Moss and started it with media permission already granted. The timer runs from the permitted library load to the end of the first Flutter frame containing a decoded thumbnail in the viewport. It excludes app launch, the permission dialog and system media indexing. OS and Glide caches were retained.
+
+| Android test | Run 1 | Run 2 | Run 3 | Median |
+|---|---:|---:|---:|---:|
+| [Initial paging](https://github.com/Omdas11/moss/actions/runs/52904298216) | 1226 ms | 1025 ms | 973 ms | 1025 ms |
+| Overlap first-row decode and reuse day boundaries | 745 ms | 542 ms | 850 ms | 745 ms |
+
+All three final runs met the one-second target in this environment. Separate hosted runners can vary. The Linux widget benchmark above predates the last optimization and bypasses native startup.
+
+Five scripted fast swipes yielded 679 Flutter frame samples. Build time had a 0.426 ms median and 3.687 ms p95. Raster time had a 16.537 ms median and 17.972 ms p95. 282 raster samples exceeded 16.67 ms, compared with zero builds. This is a rendering risk on the emulator. These timings do not establish how many frames missed display deadlines or whether a phone has sustained jank. The smoothness criterion remains open.
+
+No physical Android phone was attached. Install the Phase 2 build on a test phone, grant permission and open Photos. Check Profile → Diagnostics & logs for the performance entry “First Photos thumbnail after permission”. It measures from starting the permitted library load until a decoded thumbnail in the viewport completes a Flutter frame. Use DevTools in profile mode to check fling jank and CPU on the same 10,000+ asset phone. Verify revocation, limited access, rotation, new media, filters and edits during scrolling.
