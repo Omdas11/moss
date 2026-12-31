@@ -50,18 +50,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Profile'),
+        title: const Text('Settings'),
         actions: const [ThemeModeButton()],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 110),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          ListTile(
-            leading: const Icon(Icons.auto_stories),
-            title: const Text("Albums, tags & journal"),
-            subtitle: const Text("Browse by collection or date"),
-            onTap: () => pushMoss(context, const Notebooks()),
-          ),
           // Identity
           Card(
             child: Padding(
@@ -88,7 +82,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ),
                         SizedBox(height: 2),
                         Text(
-                          'Local gallery — no account, no cloud.',
+                          'Build $kMossBuild  ·  Offline gallery',
                           style: TextStyle(fontSize: 13),
                         ),
                       ],
@@ -98,82 +92,52 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 24),
-          Text('Theme', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 12),
-          // Theme picker: grid of swatches with names.
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 3,
-              mainAxisSpacing: 12,
-              crossAxisSpacing: 12,
-              childAspectRatio: 1.15,
-            ),
-            itemCount: MossThemes.all.length,
-            itemBuilder: (ctx, i) {
-              final def = MossThemes.all[i];
-              final selected = themeProvider.themeId == def.id;
-              return InkWell(
-                borderRadius: BorderRadius.circular(20),
-                onTap: () => themeProvider.setTheme(def.id),
-                child: Container(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: selected ? scheme.primary : scheme.outlineVariant,
-                      width: selected ? 2.5 : 1,
-                    ),
-                    color: scheme.surfaceContainerLow,
-                  ),
-                  padding: const EdgeInsets.all(10),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          _Swatch(color: def.swatchLight),
-                          const SizedBox(width: 4),
-                          _Swatch(color: def.swatchDark),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        def.name,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontWeight: selected
-                              ? FontWeight.w800
-                              : FontWeight.w600,
-                          fontSize: 13,
-                        ),
-                      ),
-                      if (selected)
-                        Icon(
-                          Icons.check_circle,
-                          size: 16,
-                          color: scheme.primary,
-                        ),
-                    ],
-                  ),
-                ),
-              );
-            },
+          ListTile(
+            leading: const Icon(Icons.auto_stories),
+            title: const Text("Albums, tags & journal"),
+            subtitle: const Text("Browse by collection or date"),
+            onTap: () => pushMoss(context, const Notebooks()),
           ),
           const SizedBox(height: 16),
-          // Mode: System / Light / Dark / AMOLED.
-          SegmentedButton<MossThemeMode>(
-            segments: [
-              for (final m in MossThemeMode.values)
-                ButtonSegment(
-                  value: m,
-                  label: Text(m.label, style: const TextStyle(fontSize: 12)),
+          Text('Theme', style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final def in MossThemes.all)
+                ChoiceChip(
+                  avatar: _Swatch(
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? def.swatchDark
+                        : def.swatchLight,
+                  ),
+                  selected: themeProvider.themeId == def.id,
+                  label: Text(def.name),
+                  onSelected: (_) => themeProvider.setTheme(def.id),
                 ),
             ],
-            selected: {themeProvider.mode},
-            onSelectionChanged: (s) => themeProvider.setMode(s.first),
+          ),
+          const SizedBox(height: 20),
+          Text('Appearance', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              for (final mode in MossThemeMode.values)
+                ChoiceChip(
+                  avatar: Icon(switch (mode) {
+                    MossThemeMode.system => Icons.brightness_auto_outlined,
+                    MossThemeMode.light => Icons.light_mode_outlined,
+                    MossThemeMode.dark => Icons.dark_mode_outlined,
+                    MossThemeMode.amoled => Icons.circle,
+                  }, size: 18),
+                  label: Text(mode.label),
+                  selected: themeProvider.mode == mode,
+                  onSelected: (_) => themeProvider.setMode(mode),
+                ),
+            ],
           ),
           const SizedBox(height: 24),
           Text('Storage', style: Theme.of(context).textTheme.titleLarge),
@@ -473,4 +437,23 @@ class _InfoRow extends StatelessWidget {
       ),
     );
   }
+}
+
+class SettingsButton extends StatelessWidget {
+  const SettingsButton({super.key, this.fromPhotos = false});
+  final bool fromPhotos;
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: 'Settings',
+    icon: const Icon(Icons.settings_outlined),
+    onPressed: () async {
+      final g = context.read<GalleryProvider>();
+      if (fromPhotos) g.needCatalog(true);
+      try {
+        await pushMoss(context, const ProfileScreen());
+      } finally {
+        if (fromPhotos && context.mounted) g.needCatalog(false);
+      }
+    },
+  );
 }

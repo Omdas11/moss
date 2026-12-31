@@ -41,6 +41,7 @@ class Timeline {
   final List<String> memoryIds;
   final RangeReader read;
   final _pages = LinkedHashMap<int, Future<List<AssetEntity>>>();
+  AssetEntity? cached(int i) => _loaded[i ~/ pageLength]?[i % pageLength];
   int get residentPages => _pages.length;
   final Map<int, List<AssetEntity>> _loaded = {};
   Iterable<AssetEntity> get resident => _loaded.values.expand((p) => p);

@@ -56,7 +56,7 @@ void main() {
   });
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
   testWidgets(
-    'Grid and scrolling issue no size or full-file requests, Profile loads once',
+    'Grid and scrolling issue no size or full-file requests, Settings loads once',
     (t) async {
       final g = _Gallery()..assets = List.generate(10000, _Probe.new);
       await t.pumpWidget(
@@ -74,7 +74,7 @@ void main() {
       await t.pump(const Duration(milliseconds: 400));
       expect(queries, 0);
       expect(_Probe.calls, 0);
-      await t.tap(find.text('Profile'));
+      await t.tap(find.byTooltip('Settings'));
       await t.pump();
       await t.pump();
       expect(queries, 1);

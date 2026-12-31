@@ -39,6 +39,19 @@ class _ViewerScreenState extends State<ViewerScreen> {
   late int _index;
   Timer? _slideshowTimer;
   bool _playingSlideshow = false;
+  bool _bars = true;
+  Offset? _start;
+  final _pointers = <int>{};
+  bool _zoomed = false;
+  Widget _photo(AssetEntity a) {
+    final image = _ZoomableImage(
+      asset: a,
+      onZoom: (zoomed) => _zoomed = zoomed,
+    );
+    return widget.timeline == null
+        ? image
+        : Hero(tag: 'moss-grid-${a.id}', child: image);
+  }
 
   @override
   void initState() {
@@ -107,9 +120,13 @@ class _ViewerScreenState extends State<ViewerScreen> {
       : _paged ?? widget.items.first;
   Future<void> _changed(int i) async {
     _index = i;
+    _zoomed = false;
     _preload();
-    if (widget.timeline == null) {
-      setState(() {});
+    if (widget.timeline == null || i == widget.initialIndex) {
+      setState(() {
+        _paged = null;
+        _awaitingPage = false;
+      });
       return;
     }
     setState(() => _awaitingPage = true);
@@ -121,7 +138,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
           _awaitingPage = false;
         });
     } catch (_) {
-      if (mounted) Navigator.pop(context);
+      if (mounted && _index == i) Navigator.pop(context);
     }
   }
 
@@ -133,110 +150,149 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
     return Scaffold(
       backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        title: Text(
-          widget.title ?? GalleryProvider.formatDate(asset.createDateTime),
-          style: const TextStyle(color: Colors.white),
-        ),
-        actions: _awaitingPage
-            ? []
-            : [
-                if (widget.slideshow)
-                  IconButton(
-                    icon: Icon(
-                      _playingSlideshow ? Icons.pause : Icons.play_arrow,
-                    ),
-                    color: Colors.white,
-                    tooltip: _playingSlideshow
-                        ? 'Pause slideshow'
-                        : 'Play slideshow',
-                    onPressed: () {
-                      if (_playingSlideshow) {
-                        _stopSlideshow();
-                      } else {
-                        _startSlideshow();
-                      }
-                    },
-                  ),
-                IconButton(
-                  icon: Icon(isFav ? Icons.favorite : Icons.favorite_border),
-                  color: isFav ? Colors.red : Colors.white,
-                  tooltip: 'Favourite',
-                  onPressed: () => gallery.toggleFavourite(asset.id),
-                ),
-                // Share lives here, in the overflow menu — no share button in
-                // the AppBar or bottom bar anymore.
-                PopupMenuButton<String>(
-                  icon: const Icon(Icons.more_vert, color: Colors.white),
-                  tooltip: 'More',
-                  onSelected: (value) {
-                    if (value == 'share') gallery.quickShare(asset);
-                  },
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(
-                      value: 'share',
-                      child: Row(
-                        children: [
-                          Icon(Icons.share),
-                          SizedBox(width: 8),
-                          Text('Share'),
-                        ],
+      extendBodyBehindAppBar: true,
+      extendBody: true,
+      appBar: !_bars
+          ? null
+          : AppBar(
+              backgroundColor: Colors.black54,
+              foregroundColor: Colors.white,
+              title: Text(
+                widget.title ??
+                    GalleryProvider.formatDate(asset.createDateTime),
+                style: const TextStyle(color: Colors.white),
+              ),
+              actions: _awaitingPage
+                  ? []
+                  : [
+                      if (widget.slideshow)
+                        IconButton(
+                          icon: Icon(
+                            _playingSlideshow ? Icons.pause : Icons.play_arrow,
+                          ),
+                          color: Colors.white,
+                          tooltip: _playingSlideshow
+                              ? 'Pause slideshow'
+                              : 'Play slideshow',
+                          onPressed: () {
+                            if (_playingSlideshow) {
+                              _stopSlideshow();
+                            } else {
+                              _startSlideshow();
+                            }
+                          },
+                        ),
+                      IconButton(
+                        icon: const Icon(Icons.lock_outline),
+                        tooltip: 'Lock',
+                        onPressed: () async {
+                          if (!gallery.hasPin) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Set a PIN in the Locked folder first.',
+                                ),
+                              ),
+                            );
+                            return;
+                          }
+                          final ok = await gallery.lockAsset(asset);
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                ok
+                                    ? 'Moved to locked folder.'
+                                    : 'Could not lock.',
+                              ),
+                            ),
+                          );
+                          if (ok) Navigator.of(context).pop();
+                        },
                       ),
-                    ),
-                  ],
-                ),
-                IconButton(
-                  icon: const Icon(Icons.info_outline),
-                  color: Colors.white,
-                  tooltip: 'Details',
-                  onPressed: () => _showInfo(context, gallery, asset),
-                ),
-              ],
-      ),
-      body: PageView.builder(
-        controller: _controller,
-        itemCount: widget.timeline?.count ?? widget.items.length,
-        onPageChanged: _changed,
-        itemBuilder: (context, i) {
-          if (widget.timeline != null && i == widget.initialIndex) {
-            final a = widget.items.first;
-            return a.type == AssetType.video
-                ? _VideoPage(asset: a)
-                : _ZoomableImage(asset: a);
-          }
-          if (widget.timeline != null) {
-            return FutureBuilder<List<AssetEntity>>(
-              future: widget.timeline!.page(i),
-              builder: (_, snapshot) {
-                if (snapshot.hasError)
-                  return const Center(child: Text('Unable to load media'));
-                if (!snapshot.hasData || snapshot.data!.isEmpty)
-                  return const Center(child: CircularProgressIndicator());
-                final item = snapshot.data![i % pageLength];
-                return item.type == AssetType.video
-                    ? _VideoPage(asset: item)
-                    : _ZoomableImage(asset: item);
-              },
-            );
-          }
-          final item = widget.items[i];
-          if (item.type == AssetType.video) {
-            return _VideoPage(asset: item);
-          }
-          return _ZoomableImage(asset: item);
+                      IconButton(
+                        icon: const Icon(Icons.info_outline),
+                        color: Colors.white,
+                        tooltip: 'Details',
+                        onPressed: () => _showInfo(context, gallery, asset),
+                      ),
+                    ],
+            ),
+      body: Listener(
+        onPointerDown: (e) {
+          _pointers.add(e.pointer);
+          _start = _pointers.length == 1 && !_zoomed ? e.position : null;
         },
+        onPointerCancel: (e) {
+          _pointers.remove(e.pointer);
+          _start = null;
+        },
+        onPointerUp: (e) {
+          _pointers.remove(e.pointer);
+          final start = _start;
+          _start = null;
+          if (start == null || _zoomed || _awaitingPage) return;
+          final delta = e.position - start;
+          if (delta.dy.abs() < 85 || delta.dy.abs() < 1.6 * delta.dx.abs())
+            return;
+          if (delta.dy > 0) {
+            Navigator.maybePop(context);
+          } else {
+            _showInfo(context, gallery, asset);
+          }
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => setState(() => _bars = !_bars),
+          child: PageView.builder(
+            controller: _controller,
+            itemCount: widget.timeline?.count ?? widget.items.length,
+            onPageChanged: _changed,
+            itemBuilder: (context, i) {
+              if (widget.timeline != null && i == widget.initialIndex) {
+                final a = widget.items.first;
+                return a.type == AssetType.video
+                    ? _VideoPage(asset: a, bars: _bars)
+                    : _photo(a);
+              }
+              if (widget.timeline != null) {
+                return FutureBuilder<List<AssetEntity>>(
+                  future: widget.timeline!.page(i),
+                  builder: (_, snapshot) {
+                    if (snapshot.hasError)
+                      return const Center(child: Text('Unable to load media'));
+                    if (!snapshot.hasData || snapshot.data!.isEmpty)
+                      return const Center(child: CircularProgressIndicator());
+                    final item = snapshot.data![i % pageLength];
+                    return item.type == AssetType.video
+                        ? _VideoPage(asset: item, bars: _bars)
+                        : _photo(item);
+                  },
+                );
+              }
+              final item = widget.items[i];
+              if (item.type == AssetType.video) {
+                return _VideoPage(asset: item, bars: _bars);
+              }
+              return _photo(item);
+            },
+          ),
+        ),
       ),
-      bottomNavigationBar: _awaitingPage
+      bottomNavigationBar: !_bars || _awaitingPage
           ? null
           : Container(
-              color: Colors.black,
+              color: Colors.black54,
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: SafeArea(
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
+                    _ViewerAction(
+                      icon: Icons.ios_share_rounded,
+                      label: 'Share',
+                      onTap: () => gallery.quickShare(asset),
+                    ),
                     if (asset.type == AssetType.image)
                       _ViewerAction(
                         icon: Icons.edit,
@@ -256,32 +312,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
                         },
                       ),
                     _ViewerAction(
-                      icon: Icons.lock,
-                      label: 'Lock',
-                      onTap: () async {
-                        if (!gallery.hasPin) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Set a PIN in the Locked folder first.',
-                              ),
-                            ),
-                          );
-                          return;
-                        }
-                        final ok = await gallery.lockAsset(asset);
-                        if (!context.mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              ok
-                                  ? 'Moved to locked folder.'
-                                  : 'Could not lock.',
-                            ),
-                          ),
-                        );
-                        if (ok) Navigator.of(context).pop();
-                      },
+                      icon: isFav
+                          ? Icons.favorite_rounded
+                          : Icons.favorite_border_rounded,
+                      label: 'Favourite',
+                      onTap: () => gallery.toggleFavourite(asset.id),
                     ),
                     _ViewerAction(
                       icon: Icons.delete,
@@ -292,9 +327,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: Text(
-                              ok
-                                  ? 'Moved to trash (30 days).'
-                                  : 'Could not delete.',
+                              ok ? 'Moved to trash.' : 'Could not delete.',
                             ),
                           ),
                         );
@@ -396,7 +429,8 @@ ImageProvider _preview(BuildContext context, AssetEntity a) {
 }
 
 class _ZoomableImage extends StatefulWidget {
-  const _ZoomableImage({required this.asset});
+  const _ZoomableImage({required this.asset, required this.onZoom});
+  final ValueChanged<bool> onZoom;
 
   final AssetEntity asset;
 
@@ -411,6 +445,7 @@ class _ZoomableImageState extends State<_ZoomableImage>
   Animation<Matrix4>? _animation;
   bool _original = false;
   void _scaleChanged() {
+    widget.onZoom(_controller.value.getMaxScaleOnAxis() > 1.01);
     if (!_original && _controller.value.getMaxScaleOnAxis() > 1.02)
       setState(() => _original = true);
   }
@@ -519,21 +554,24 @@ class _ViewerAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, color: Colors.white),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: const TextStyle(color: Colors.white, fontSize: 11),
-            ),
-          ],
+    return Expanded(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, color: Colors.white),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white, fontSize: 11),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -541,7 +579,8 @@ class _ViewerAction extends StatelessWidget {
 }
 
 class _VideoPage extends StatefulWidget {
-  const _VideoPage({required this.asset});
+  const _VideoPage({required this.asset, required this.bars});
+  final bool bars;
 
   final AssetEntity asset;
 
@@ -595,7 +634,7 @@ class _VideoPageState extends State<_VideoPage> {
       );
     }
     return GestureDetector(
-      onTap: () {
+      onDoubleTap: () {
         setState(() {
           if (c.value.isPlaying) {
             c.pause();
@@ -611,11 +650,22 @@ class _VideoPageState extends State<_VideoPage> {
             alignment: Alignment.center,
             children: [
               VideoPlayer(c),
-              if (!c.value.isPlaying)
-                const Icon(
-                  Icons.play_circle_fill,
-                  color: Colors.white70,
-                  size: 72,
+              if (widget.bars || !c.value.isPlaying)
+                IconButton.filledTonal(
+                  tooltip: c.value.isPlaying ? 'Pause video' : 'Play video',
+                  onPressed: () async {
+                    if (c.value.isPlaying) {
+                      await c.pause();
+                    } else {
+                      await c.play();
+                    }
+                    if (mounted) setState(() {});
+                  },
+                  icon: Icon(
+                    c.value.isPlaying
+                        ? Icons.pause_rounded
+                        : Icons.play_arrow_rounded,
+                  ),
                 ),
             ],
           ),

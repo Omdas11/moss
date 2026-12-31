@@ -164,7 +164,7 @@ class LockedItem {
 
 class GallerySettings {
   MossView photos = MossView.grid, folders = MossView.grid;
-  int columns = 3;
+  int columns = 4;
 }
 
 class GallerySelection {
@@ -776,6 +776,7 @@ class GalleryProvider extends ChangeNotifier {
     favourites
       ..clear()
       ..addAll(prefs.getStringList('moss_favourites') ?? []);
+    columns = prefs.getInt("moss_columns") ?? 4;
     photosView = MossView.values.firstWhere(
       (v) => v.name == prefs.getString('moss_photos_view'),
       orElse: () => MossView.grid,
@@ -1669,7 +1670,12 @@ class GalleryProvider extends ChangeNotifier {
       minSizeBytes != null;
 
   void setColumns(int c) {
-    columns = c.clamp(2, 6);
+    columns = c.clamp(3, 7);
+    unawaited(
+      SharedPreferences.getInstance().then(
+        (p) => p.setInt('moss_columns', columns),
+      ),
+    );
     notifyListeners();
   }
 
@@ -1688,6 +1694,19 @@ class GalleryProvider extends ChangeNotifier {
   }
 
   Map<String, AssetEntity> get _pinned => selection.pinned;
+  void selectRange(Iterable<AssetEntity> range, {bool remove = false}) {
+    for (final a in range) {
+      if (remove) {
+        selected.remove(a.id);
+        _pinned.remove(a.id);
+      } else {
+        selected.add(a.id);
+        _pinned[a.id] = a;
+      }
+    }
+    notifyListeners();
+  }
+
   void toggleSelect(String id, [AssetEntity? item]) {
     if (selected.contains(id)) {
       selected.remove(id);

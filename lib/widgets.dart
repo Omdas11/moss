@@ -132,7 +132,7 @@ class AssetThumb extends StatelessWidget {
     this.onTap,
     this.onLongPress,
     this.isFavourite = false,
-    this.borderRadius = 18,
+    this.borderRadius = 0,
   });
 
   final AssetEntity asset;
@@ -146,96 +146,106 @@ class AssetThumb extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return GestureDetector(
-      onTap: onTap,
-      onLongPress: onLongPress,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(borderRadius),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Container(color: scheme.surfaceContainerHighest),
-            LayoutBuilder(
-              builder: (context, constraints) => Image(
-                image: GridThumbnail(
-                  asset,
-                  thumbnailBucket(
-                    constraints.maxWidth *
-                        MediaQuery.devicePixelRatioOf(context),
+    return Semantics(
+      label:
+          '${asset.type == AssetType.video ? "Video" : "Photo"}, ${asset.title ?? GalleryProvider.formatDate(asset.createDateTime)}',
+      selected: selected,
+      button: true,
+      child: GestureDetector(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(borderRadius),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Container(color: scheme.surfaceContainerHighest),
+              LayoutBuilder(
+                builder: (context, constraints) => Image(
+                  image: GridThumbnail(
+                    asset,
+                    thumbnailBucket(
+                      constraints.maxWidth *
+                          MediaQuery.devicePixelRatioOf(context),
+                    ),
                   ),
-                ),
-                fit: BoxFit.cover,
-                frameBuilder: _thumbnailFrame,
-                errorBuilder: (context, error, stackTrace) => Container(
-                  color: scheme.surfaceContainerHighest,
-                  child: const Icon(Icons.broken_image),
+                  fit: BoxFit.cover,
+                  frameBuilder: _thumbnailFrame,
+                  errorBuilder: (context, error, stackTrace) => Container(
+                    color: scheme.surfaceContainerHighest,
+                    child: const Icon(Icons.broken_image),
+                  ),
                 ),
               ),
-            ),
-            if (asset.type == AssetType.video)
-              Positioned(
-                left: 4,
-                bottom: 4,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.black54,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.play_arrow,
-                        size: 12,
-                        color: Colors.white,
+              if (asset.type == AssetType.video)
+                Positioned(
+                  right: 4,
+                  left: 4,
+                  bottom: 4,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black54,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.play_arrow,
+                            size: 12,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(width: 2),
+                          Text(
+                            _duration(asset.duration),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 10,
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 2),
-                      Text(
-                        _duration(asset.duration),
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 10,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
-              ),
-            if (isFavourite)
-              const Positioned(
-                left: 4,
-                top: 4,
-                child: Icon(Icons.favorite, size: 16, color: Colors.red),
-              ),
-            if (selected)
-              Container(
-                color: scheme.primary.withValues(alpha: 0.35),
-                child: Align(
-                  alignment: Alignment.topRight,
-                  child: Padding(
-                    padding: const EdgeInsets.all(6),
-                    child: AnimatedScale(
-                      scale: selected ? 1 : 0,
-                      duration: const Duration(milliseconds: 180),
-                      curve: Curves.easeOutBack,
-                      child: CircleAvatar(
-                        radius: 12,
-                        backgroundColor: scheme.primary,
-                        child: const Icon(
-                          Icons.check,
-                          size: 16,
-                          color: Colors.white,
+              if (isFavourite)
+                const Positioned(
+                  left: 4,
+                  top: 4,
+                  child: Icon(Icons.favorite, size: 16, color: Colors.red),
+                ),
+              if (selected)
+                Container(
+                  color: scheme.primary.withValues(alpha: 0.35),
+                  child: Align(
+                    alignment: Alignment.topRight,
+                    child: Padding(
+                      padding: const EdgeInsets.all(6),
+                      child: AnimatedScale(
+                        scale: selected ? 1 : 0,
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOutBack,
+                        child: CircleAvatar(
+                          radius: 12,
+                          backgroundColor: scheme.primary,
+                          child: const Icon(
+                            Icons.check,
+                            size: 16,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -250,7 +260,7 @@ class AssetThumb extends StatelessWidget {
 
 /// Soft grey rounded tile shown while the first page of photos loads.
 class SkeletonTile extends StatelessWidget {
-  const SkeletonTile({super.key, this.borderRadius = 18});
+  const SkeletonTile({super.key, this.borderRadius = 0});
 
   final double borderRadius;
 
@@ -346,67 +356,92 @@ class SelectionActionBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final gallery = context.watch<GalleryProvider>();
     final scheme = Theme.of(context).colorScheme;
-    final count = gallery.selected.length;
-    return Container(
-      color: scheme.secondaryContainer,
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-      child: Row(
-        children: [
-          IconButton(
-            icon: const Icon(Icons.close),
-            tooltip: 'Clear selection',
-            onPressed: gallery.clearSelection,
-          ),
-          Text(
-            '$count selected',
-            style: const TextStyle(fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(width: 4),
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  _Action(
-                    icon: Icons.auto_awesome,
-                    label: "Tools",
-                    onTap: () => tools(context),
-                  ),
-                  _Action(
-                    icon: Icons.copy,
-                    label: 'Copy',
-                    onTap: () => _copyMove(context, gallery, move: false),
-                  ),
-                  _Action(
-                    icon: Icons.drive_file_move,
-                    label: 'Move',
-                    onTap: () => _copyMove(context, gallery, move: true),
-                  ),
-                  _Action(
-                    icon: Icons.delete,
-                    label: 'Delete',
-                    onTap: () => _trashSelection(context, gallery),
-                  ),
-                  _Action(
-                    icon: Icons.favorite,
-                    label: 'Favourite',
-                    onTap: () => _favouriteSelection(context, gallery),
-                  ),
-                  _Action(
-                    icon: Icons.lock,
-                    label: 'Lock',
-                    onTap: () => _lockSelection(context, gallery),
-                  ),
-                  _Action(
-                    icon: Icons.share,
-                    label: 'Share',
-                    onTap: () => _shareSelection(context, gallery),
-                  ),
-                ],
+    return Material(
+      color: scheme.surfaceContainer,
+      child: SafeArea(
+        top: false,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: _Action(
+                icon: Icons.ios_share_rounded,
+                label: 'Share',
+                onTap: () => _shareSelection(context, gallery),
               ),
             ),
-          ),
-        ],
+            Expanded(
+              child: _Action(
+                icon: Icons.delete_outline_rounded,
+                label: 'Delete',
+                onTap: () => _trashSelection(context, gallery),
+              ),
+            ),
+            Expanded(
+              child: _Action(
+                icon: Icons.drive_file_move_outlined,
+                label: 'Move',
+                onTap: () => _copyMove(context, gallery, move: true),
+              ),
+            ),
+            Expanded(
+              child: _Action(
+                icon: Icons.lock_outline_rounded,
+                label: 'Lock',
+                onTap: () => _lockSelection(context, gallery),
+              ),
+            ),
+            Expanded(
+              child: _Action(
+                icon: Icons.more_horiz,
+                label: 'More',
+                onTap: () => showModalBottomSheet<void>(
+                  context: context,
+                  showDragHandle: true,
+                  builder: (sheet) => SafeArea(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ListTile(
+                          leading: const Icon(Icons.copy),
+                          title: const Text('Copy'),
+                          onTap: () {
+                            Navigator.pop(sheet);
+                            _copyMove(context, gallery, move: false);
+                          },
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.favorite_border),
+                          title: const Text('Favourite'),
+                          onTap: () {
+                            Navigator.pop(sheet);
+                            _favouriteSelection(context, gallery);
+                          },
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.auto_awesome_outlined),
+                          title: const Text('Tools'),
+                          onTap: () {
+                            Navigator.pop(sheet);
+                            tools(context);
+                          },
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.close),
+                          title: const Text('Clear selection'),
+                          onTap: () {
+                            Navigator.pop(sheet);
+                            gallery.clearSelection();
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -528,7 +563,24 @@ class _Action extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return IconButton(icon: Icon(icon), tooltip: label, onPressed: onTap);
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon),
+            const SizedBox(height: 4),
+            Text(
+              label,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -706,5 +758,11 @@ Widget _thumbnailFrame(
       }
     });
   }
-  return child;
+  if (sync || MediaQuery.disableAnimationsOf(context)) return child;
+  return TweenAnimationBuilder<double>(
+    tween: Tween(begin: 0, end: 1),
+    duration: const Duration(milliseconds: 100),
+    builder: (_, value, child) => Opacity(opacity: value, child: child),
+    child: child,
+  );
 }

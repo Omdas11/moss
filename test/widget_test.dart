@@ -10,31 +10,31 @@ import 'package:moss/theme.dart';
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
-  testWidgets('Moss boots with floating nav and permission prompt', (
+  testWidgets('Moss boots with three-tab navigation and permission prompt', (
     tester,
   ) async {
     await tester.pumpWidget(const MossApp());
     await tester.pump();
-    // Floating pill nav: 4 tabs.
+    // Settings lives in the toolbar.
     expect(find.text('Photos'), findsOneWidget);
     expect(find.text('Albums'), findsOneWidget);
     expect(find.text('Search'), findsOneWidget);
-    expect(find.text('Profile'), findsOneWidget);
+    expect(find.byTooltip('Settings'), findsOneWidget);
     // No photo permission in tests -> permission prompt.
     expect(find.text('Moss needs access to your photos'), findsOneWidget);
   });
 
-  testWidgets('Profile tab shows theme picker', (tester) async {
+  testWidgets('Settings shows theme picker', (tester) async {
     await tester.pumpWidget(const MossApp());
     await tester.pump();
-    await tester.tap(find.text('Profile'));
+    await tester.tap(find.byTooltip('Settings'));
     // No pumpAndSettle: the Profile screen shows an indeterminate
     // "scanning sizes" spinner while sizes are incomplete.
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('Theme'), findsOneWidget);
     expect(find.text('Moss Emerald'), findsOneWidget);
-    expect(find.text('Version 2.2.0-unstable.1'), findsOneWidget);
+    expect(find.text('Version 2.3.0-unstable.1'), findsOneWidget);
   });
 
   test('Six themes, each resolvable to light and dark', () {

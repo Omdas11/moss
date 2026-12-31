@@ -1,10 +1,19 @@
 import 'package:flutter/material.dart';
 
-/// Moss custom theme — organic, soft, nature-inspired. NOT Material 3
-/// Expressive: layered soft surfaces, generous rounded shapes (24px cards,
-/// 20px buttons, 28px sheets), calm system typography (no runtime font
-/// fetching — fully offline, the platform default font is used).
-///
+abstract final class MossStyle {
+  static const inset = 16.0, gap = 2.0, radius = 18.0;
+  static const wordmark = TextStyle(
+    fontSize: 29,
+    letterSpacing: -1.2,
+    fontWeight: FontWeight.w800,
+  );
+  static const caption = TextStyle(
+    fontSize: 12,
+    fontWeight: FontWeight.w700,
+    letterSpacing: .25,
+  );
+}
+
 /// Six selectable themes, each with light + dark. AMOLED black is a mode
 /// on top of any theme: surfaces go pure black.
 class MossThemeDef {
@@ -71,10 +80,8 @@ class MossThemes {
     ),
   ];
 
-  static MossThemeDef byId(String id) => all.firstWhere(
-        (t) => t.id == id,
-        orElse: () => all.first,
-      );
+  static MossThemeDef byId(String id) =>
+      all.firstWhere((t) => t.id == id, orElse: () => all.first);
 
   static ThemeData themeFor(
     MossThemeDef def, {
@@ -93,48 +100,61 @@ class MossThemes {
     final scaffold = amoled
         ? Colors.black
         : brightness == Brightness.dark
-            ? scheme.surface
-            : const Color(0xFFF6F8F5); // soft moss-tinted paper
+        ? scheme.surface
+        : const Color(0xFFF6F8F5); // soft moss-tinted paper
     final card = amoled
         ? const Color(0xFF121212)
         : brightness == Brightness.dark
-            ? scheme.surfaceContainerLow
-            : Colors.white;
+        ? scheme.surfaceContainerLow
+        : Colors.white;
 
-    // Calm system typography: default platform font, tighter display
-    // headings, generous body leading. No downloaded fonts.
-    final text = base.textTheme.copyWith(
-      displayLarge: base.textTheme.displayLarge?.copyWith(
-        fontWeight: FontWeight.w800,
-        letterSpacing: -0.5,
-      ),
-      displayMedium: base.textTheme.displayMedium?.copyWith(
-        fontWeight: FontWeight.w800,
-        letterSpacing: -0.5,
-      ),
-      headlineLarge: base.textTheme.headlineLarge?.copyWith(
-        fontWeight: FontWeight.w800,
-        letterSpacing: -0.5,
-      ),
-      headlineMedium: base.textTheme.headlineMedium?.copyWith(
-        fontWeight: FontWeight.w800,
-        letterSpacing: -0.25,
-      ),
-      titleLarge: base.textTheme.titleLarge?.copyWith(
-        fontWeight: FontWeight.w800,
-        letterSpacing: -0.25,
-      ),
-      titleMedium: base.textTheme.titleMedium?.copyWith(
-        fontWeight: FontWeight.w700,
-      ),
-      titleSmall: base.textTheme.titleSmall?.copyWith(
-        fontWeight: FontWeight.w700,
-      ),
-      bodyLarge: base.textTheme.bodyLarge?.copyWith(height: 1.45),
-      bodyMedium: base.textTheme.bodyMedium?.copyWith(height: 1.45),
-    );
+    final text = base.textTheme
+        .copyWith(
+          displayLarge: base.textTheme.displayLarge?.copyWith(
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.5,
+          ),
+          displayMedium: base.textTheme.displayMedium?.copyWith(
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.5,
+          ),
+          headlineLarge: base.textTheme.headlineLarge?.copyWith(
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.5,
+          ),
+          headlineMedium: base.textTheme.headlineMedium?.copyWith(
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.25,
+          ),
+          titleLarge: base.textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.25,
+          ),
+          titleMedium: base.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+          titleSmall: base.textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+          bodyLarge: base.textTheme.bodyLarge?.copyWith(height: 1.45),
+          bodyMedium: base.textTheme.bodyMedium?.copyWith(height: 1.45),
+        )
+        .apply(fontFamily: 'Manrope');
 
     return base.copyWith(
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: scheme.surfaceContainerHigh,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(MossStyle.radius),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(MossStyle.radius),
+          borderSide: BorderSide(color: scheme.primary),
+        ),
+      ),
+
       colorScheme: scheme,
       textTheme: text,
       scaffoldBackgroundColor: scaffold,
@@ -155,7 +175,7 @@ class MossThemes {
         elevation: 0,
         color: card,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.circular(MossStyle.radius),
         ),
       ),
       bottomSheetTheme: BottomSheetThemeData(
@@ -166,34 +186,24 @@ class MossThemes {
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: card,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(28),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
       ),
       snackBarTheme: SnackBarThemeData(
         backgroundColor: scheme.inverseSurface,
         contentTextStyle: TextStyle(color: scheme.onInverseSurface),
         behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        height: 72,
+        height: 68,
         elevation: 0,
-        backgroundColor: Colors.transparent,
-        indicatorColor: scheme.secondaryContainer,
+        backgroundColor: scaffold,
+        indicatorColor: scheme.primaryContainer,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) {
-            return const TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-            );
+            return const TextStyle(fontSize: 12, fontWeight: FontWeight.w700);
           }
-          return const TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w500,
-          );
+          return const TextStyle(fontSize: 12, fontWeight: FontWeight.w500);
         }),
       ),
       filledButtonTheme: FilledButtonThemeData(
@@ -213,20 +223,8 @@ class MossThemes {
         ),
       ),
       chipTheme: base.chipTheme.copyWith(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         side: BorderSide.none,
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: brightness == Brightness.dark
-            ? scheme.surfaceContainerHighest
-            : scheme.surfaceContainerLow,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(20),
-          borderSide: BorderSide.none,
-        ),
       ),
       dividerTheme: DividerThemeData(
         color: scheme.outlineVariant.withValues(alpha: 0.5),

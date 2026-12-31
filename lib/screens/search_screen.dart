@@ -1,3 +1,5 @@
+import 'profile_screen.dart';
+
 import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:provider/provider.dart';
@@ -32,16 +34,23 @@ class _SearchScreenState extends State<SearchScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Search'),
+        leading: selecting
+            ? IconButton(
+                icon: const Icon(Icons.close),
+                tooltip: 'Clear selection',
+                onPressed: gallery.clearSelection,
+              )
+            : null,
+        title: Text(
+          selecting ? '${gallery.selected.length} selected' : 'Search',
+        ),
         actions: [
           PopupMenuButton<MossView>(
-            icon: Icon(
-              switch (view) {
-                MossView.grid => Icons.grid_view,
-                MossView.compact => Icons.view_comfy,
-                MossView.list => Icons.view_list,
-              },
-            ),
+            icon: Icon(switch (view) {
+              MossView.grid => Icons.grid_view,
+              MossView.compact => Icons.view_comfy,
+              MossView.list => Icons.view_list,
+            }),
             tooltip: 'View: ${view.label}',
             onSelected: (v) => gallery.setFolderView(v),
             itemBuilder: (_) => [
@@ -63,7 +72,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 ),
             ],
           ),
-          const ThemeModeButton(),
+          const SettingsButton(),
         ],
       ),
       body: Column(
@@ -74,7 +83,7 @@ class _SearchScreenState extends State<SearchScreen> {
             child: TextField(
               controller: _controller,
               decoration: InputDecoration(
-                hintText: 'Search photos…',
+                hintText: 'Name, folder, date or tag',
                 prefixIcon: const Icon(Icons.search),
                 suffixIcon: _query.isEmpty
                     ? null
@@ -90,37 +99,58 @@ class _SearchScreenState extends State<SearchScreen> {
             ),
           ),
           const SizedBox(height: 12),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Wrap(
-              spacing: 8,
-              children: [
-                for (final hint in [
-                  'October 2026',
-                  '2026-10',
-                  'Screenshots',
-                  'Videos',
-                ])
-                  ActionChip(
-                    label: Text(hint),
-                    onPressed: () {
-                      _controller.text = hint;
-                      setState(() => _query = hint);
-                    },
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          if (selecting) const SelectionActionBar(),
           if (_query.isEmpty)
-            const Expanded(
-              child: Center(
-                child: Text(
-                  'Search by name, folder, type, or date.\n'
-                  'Try "October 2026" or "2026-10".',
-                  textAlign: TextAlign.center,
-                ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                children: [
+                  Text(
+                    'Explore',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final (hint, icon) in [
+                        ('Photos', Icons.photo_outlined),
+                        ('Videos', Icons.videocam_outlined),
+                        ('Screenshots', Icons.screenshot_rounded),
+                      ])
+                        ActionChip(
+                          avatar: Icon(icon, size: 18),
+                          label: Text(hint),
+                          onPressed: () => _find(hint),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 24),
+                  if (gallery.assets.isNotEmpty)
+                    Text(
+                      'Browse by month',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  for (final date
+                      in gallery.assets
+                          .map(
+                            (a) =>
+                                (a.createDateTime.year, a.createDateTime.month),
+                          )
+                          .toSet()
+                          .take(12))
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.calendar_today_outlined),
+                      title: Text(
+                        GalleryProvider.formatMonthYear(date.$1, date.$2),
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => _find(
+                        GalleryProvider.formatMonthYear(date.$1, date.$2),
+                      ),
+                    ),
+                ],
               ),
             )
           else if (results.isEmpty)
@@ -149,12 +179,17 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
+  void _find(String hint) {
+    _controller.text = hint;
+    setState(() => _query = hint);
+  }
+
   Widget _resultsBody(MossView view, List<AssetEntity> results) {
     final gallery = context.read<GalleryProvider>();
     switch (view) {
       case MossView.list:
         return ListView.builder(
-          padding: const EdgeInsets.only(bottom: 110),
+          padding: EdgeInsets.zero,
           itemCount: results.length,
           itemBuilder: (ctx, i) {
             final a = results[i];
@@ -168,7 +203,7 @@ class _SearchScreenState extends State<SearchScreen> {
         );
       case MossView.compact:
         return GridView.builder(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 110),
+          padding: EdgeInsets.zero,
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: 5,
             mainAxisSpacing: 4,
@@ -180,7 +215,7 @@ class _SearchScreenState extends State<SearchScreen> {
             return AssetThumb(
               asset: a,
               size: 80,
-              borderRadius: 12,
+              borderRadius: 0,
               selected: gallery.selected.contains(a.id),
               isFavourite: gallery.isFavourite(a.id),
               onTap: () => _tap(results, i),
@@ -190,11 +225,11 @@ class _SearchScreenState extends State<SearchScreen> {
         );
       case MossView.grid:
         return GridView.builder(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 110),
+          padding: EdgeInsets.zero,
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 3,
-            mainAxisSpacing: 8,
-            crossAxisSpacing: 8,
+            crossAxisCount: 4,
+            mainAxisSpacing: 2,
+            crossAxisSpacing: 2,
           ),
           itemCount: results.length,
           itemBuilder: (ctx, i) {
@@ -202,7 +237,7 @@ class _SearchScreenState extends State<SearchScreen> {
             return AssetThumb(
               asset: a,
               size: 100,
-              borderRadius: 18,
+              borderRadius: 0,
               selected: gallery.selected.contains(a.id),
               isFavourite: gallery.isFavourite(a.id),
               onTap: () => _tap(results, i),
@@ -219,10 +254,7 @@ class _SearchScreenState extends State<SearchScreen> {
     if (gallery.selected.isNotEmpty) {
       gallery.toggleSelect(a.id);
     } else {
-      pushMoss(
-        context,
-        ViewerScreen(items: results, initialIndex: i),
-      );
+      pushMoss(context, ViewerScreen(items: results, initialIndex: i));
     }
   }
 }

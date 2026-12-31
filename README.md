@@ -1,10 +1,19 @@
-# Moss 2.1.0 · Android
+# Moss 2.3.0-unstable.1 · Android · Build 7
 
-Phase 1 removes the automatic per-file size scan. Storage, size filters, sorting and duplicate checks share a background MediaStore snapshot. See [performance checks](PERF.md) and [release notes](RELEASE.md). Install over 2.0.0 without uninstalling.
+Moss is an offline gallery. The Photos tab reads nearby pages of 48 items and keeps up to six pages. Its fern and firefly animation pauses when you scroll away or enable reduced motion. Manrope is bundled under the [SIL Open Font License](assets/fonts/OFL.txt).
+
+<img src="docs/meadow/moss-photos.png" width="24%" alt="Photos and the animated meadow"> <img src="docs/meadow/moss-selection.png" width="24%" alt="Day selection"> <img src="docs/meadow/moss-albums.png" width="24%" alt="Albums and tools"> <img src="docs/meadow/moss-viewer.png" width="24%" alt="Viewer">
+
+Flutter test renders with synthetic thumbnails. See [performance checks](PERF.md).
+
+- Pinch the grid for 3, 4, 5 or 7 columns where space permits. Drag the right handle to jump through months. Use the sliders menu to sort, filter or switch views.
+- Tap a date to select a day or long press and drag across tiles. Tap a photo to open it, tap again to toggle controls, swipe up for details and down to close.
+- On Android 11 and later, restore recent deletions from the device gallery’s trash. Older private copies remain in Albums → Trash. On earlier Android versions, Moss still keeps its own trash.
+- Use the gear for Settings, appearance, storage and diagnostics. The build number is also shown there.
 
 Use disposable copies until Android migration, recovery and interrupted writes have passed device testing. Keep 1.x installed until you have recovered and verified all private media there. Version 2 cannot access the old private sandbox. Uninstalling clears private files and device keys.
 
-- Long press items in Photos and open **Tools**. Try albums with paths such as Travel/Assam, tags, a journal entry or voice note. Browse them under Profile. Only text notes and tags are searchable. Voice recordings stay in app storage outside the vault.
+- Long press items in Photos and open **More → Tools**. Try albums with paths such as Travel/Assam, tags, a journal entry or voice note. Browse them under Settings. Only text notes and tags are searchable. Voice recordings stay in app storage outside the vault.
 - Select photos for a PIN-gated guest grid or slideshow, offline indexing, a clean JPEG share, compression, a printable PDF, a GPS map or a best-shot comparison. Guest mode restricts navigation inside Moss only. Indexing is opt-in and uses bundled Latin OCR, image labels and face counts. Face detection does not identify people. Search looks up words from indexed items. The map uses public domain Natural Earth 1:110m land polygons and depends on readable photo coordinates. Video trims snap to keyframes.
 - Open the locked folder with a PIN. Enable device authentication or whole-app locking there. New vault files and the index use Tink streaming AEAD. The existing PIN is an application gate. Legacy media stays unencrypted until **Encrypt legacy files** is used. Protect the device itself. Playback and camera capture use temporary plaintext files in private storage.
 - Export the vault as an AES ZIP with a unique high-entropy passphrase. Keep the passphrase separately. Test importing on a second device before removing anything. Only vault media and its catalog are included. The share sheet sends the archive to the destination you choose. Regular albums, tags and voice notes are local. Imports append items.
