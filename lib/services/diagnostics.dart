@@ -6,8 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// Moss version shown in Profile and written into the log.
-const kMossVersion = '2.1.0';
-const kMossBuild = 5;
+const kMossVersion = '2.2.0-unstable.1';
+const kMossBuild = 6;
 
 /// One diagnostic log entry.
 class LogEntry {
