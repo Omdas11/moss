@@ -582,6 +582,7 @@ class GalleryProvider extends ChangeNotifier {
   }
 
   Timeline? timeline;
+  void Function(List<AssetEntity>)? warmFirstRow;
   Stopwatch? _firstThumbnail;
   bool get timingThumbnail => _firstThumbnail?.isRunning ?? false;
   void thumbnailPainted() {
@@ -606,6 +607,9 @@ class GalleryProvider extends ChangeNotifier {
     _firstThumbnail ??= (Stopwatch()..start());
     final next = await Timeline.query(
       prime: previous == null,
+      onFirstRange: (items) {
+        if (!_closed && gen == _loadGen && !appLock) warmFirstRow?.call(items);
+      },
       sort: sort.name,
       chip: chip.name,
       year: filterYear,

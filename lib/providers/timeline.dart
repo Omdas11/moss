@@ -104,6 +104,7 @@ class Timeline {
 
   static Future<Timeline> query({
     bool prime = false,
+    void Function(List<AssetEntity>)? onFirstRange,
     required String sort,
     required String chip,
     int? year,
@@ -144,6 +145,7 @@ class Timeline {
         type: type,
         filterOption: filter,
       ).catchError((Object _) => <AssetEntity>[]);
+      if (onFirstRange != null) first.then(onFirstRange);
     }
     final data = await const MethodChannel('moss.storage')
         .invokeMapMethod<String, dynamic>('timeline', {
