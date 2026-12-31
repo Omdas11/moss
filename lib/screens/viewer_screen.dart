@@ -14,6 +14,7 @@ import '../providers/gallery_provider.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'edit_screen.dart';
+import 'workbench.dart';
 
 class ViewerScreen extends StatefulWidget {
   const ViewerScreen({
@@ -97,8 +98,9 @@ class _ViewerScreenState extends State<ViewerScreen> {
     _playingSlideshow = true;
     _slideshowTimer?.cancel();
     _slideshowTimer = Timer.periodic(const Duration(seconds: 4), (_) {
-      if (!mounted || widget.items.isEmpty) return;
-      final next = (_index + 1) % widget.items.length;
+      final total = widget.timeline?.count ?? widget.items.length;
+      if (!mounted || total == 0) return;
+      final next = (_index + 1) % total;
       _controller.animateToPage(
         next,
         duration: const Duration(milliseconds: 400),
@@ -161,7 +163,9 @@ class _ViewerScreenState extends State<ViewerScreen> {
               foregroundColor: Colors.white,
               title: Text(
                 widget.title ??
-                    GalleryProvider.formatDate(asset.createDateTime),
+                    '${GalleryProvider.formatDate(asset.createDateTime)} '
+                        '${asset.createDateTime.hour.toString().padLeft(2, '0')}:'
+                        '${asset.createDateTime.minute.toString().padLeft(2, '0')}',
                 style: const TextStyle(color: Colors.white),
               ),
               actions: _awaitingPage
@@ -185,38 +189,58 @@ class _ViewerScreenState extends State<ViewerScreen> {
                           },
                         ),
                       IconButton(
-                        icon: const Icon(Icons.lock_outline),
-                        tooltip: 'Lock',
-                        onPressed: () async {
-                          if (!gallery.hasPin) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Set a PIN in the Locked folder first.',
-                                ),
-                              ),
-                            );
-                            return;
-                          }
-                          final ok = await gallery.lockAsset(asset);
-                          if (!context.mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                ok
-                                    ? 'Moved to locked folder.'
-                                    : 'Could not lock.',
-                              ),
-                            ),
-                          );
-                          if (ok) Navigator.of(context).pop();
-                        },
-                      ),
-                      IconButton(
                         icon: const Icon(Icons.info_outline),
                         color: Colors.white,
                         tooltip: 'Details',
                         onPressed: () => _showInfo(context, gallery, asset),
+                      ),
+                      PopupMenuButton<String>(
+                        icon: const Icon(Icons.more_vert, color: Colors.white),
+                        tooltip: 'More',
+                        onSelected: (value) =>
+                            _overflow(context, gallery, asset, value),
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(
+                            value: 'move',
+                            child: ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: Icon(Icons.drive_file_move_outline),
+                              title: Text('Move'),
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'copy',
+                            child: ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: Icon(Icons.copy),
+                              title: Text('Copy'),
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'lock',
+                            child: ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: Icon(Icons.lock_outline),
+                              title: Text('Lock'),
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'album',
+                            child: ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: Icon(Icons.photo_album_outlined),
+                              title: Text('Add to album'),
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'slideshow',
+                            child: ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: Icon(Icons.slideshow_outlined),
+                              title: Text('Slideshow'),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
             ),
@@ -341,6 +365,82 @@ class _ViewerScreenState extends State<ViewerScreen> {
               ),
             ),
     );
+  }
+
+
+  Future<void> _overflow(
+    BuildContext context,
+    GalleryProvider gallery,
+    AssetEntity asset,
+    String value,
+  ) async {
+    switch (value) {
+      case 'slideshow':
+        if (_playingSlideshow) {
+          _stopSlideshow();
+        } else {
+          _startSlideshow();
+        }
+      case 'album':
+        await runSelectionTool(context, 'Add to album', [asset]);
+      case 'lock':
+        if (!gallery.hasPin) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Set a PIN in the Locked folder first.'),
+            ),
+          );
+          return;
+        }
+        final ok = await gallery.lockAsset(asset);
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(ok ? 'Moved to locked folder.' : 'Could not lock.'),
+          ),
+        );
+        if (ok) Navigator.of(context).pop();
+      case 'move':
+      case 'copy':
+        final move = value == 'move';
+        try {
+          await gallery.loadDestinations();
+        } on Exception {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Unable to read destination folders.'),
+              ),
+            );
+          }
+          return;
+        }
+        if (!context.mounted) return;
+        final dest = await showDestinationPicker(context, gallery);
+        if (dest == null || !context.mounted) return;
+        final done = move
+            ? await gallery.moveAssets(
+                [asset],
+                destFolder: dest.$1,
+                isNewFolder: dest.$2,
+              )
+            : await gallery.copyAssets(
+                [asset],
+                destFolder: dest.$1,
+                isNewFolder: dest.$2,
+              );
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              done.isEmpty
+                  ? 'Could not ${move ? 'move' : 'copy'} this file.'
+                  : '${move ? 'Moved' : 'Copied'} to ${dest.$1}.',
+            ),
+          ),
+        );
+        if (move && done.isNotEmpty) Navigator.of(context).pop();
+    }
   }
 
   Future<void> _showInfo(

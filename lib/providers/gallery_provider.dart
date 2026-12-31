@@ -34,6 +34,17 @@ extension SortModeLabel on SortMode {
 
 enum MossFilter { all, photos, videos, screenshots, favourites, duplicates }
 
+/// Which folders the Photos home grid shows (user addition, Phase 4).
+enum HomeFolderMode { camera, selected, all }
+
+extension HomeFolderModeLabel on HomeFolderMode {
+  String get label => switch (this) {
+    HomeFolderMode.camera => 'Camera folder only',
+    HomeFolderMode.selected => 'Selected folders',
+    HomeFolderMode.all => 'All folders',
+  };
+}
+
 /// Grid layout choice, persisted per view (Photos vs folder/album views).
 enum MossView { grid, compact, list }
 
@@ -280,6 +291,73 @@ class GalleryProvider extends ChangeNotifier {
   // ----- sort / filter state -----
   SortMode sort = SortMode.dateNew;
   MossFilter chip = MossFilter.all;
+  HomeFolderMode homeFolderMode = HomeFolderMode.camera;
+  final Set<String> selectedHomeFolders = {};
+  List<String> customAlbums = [];
+  bool get homeFoldersActive => homeFolderMode != HomeFolderMode.all;
+  List<String>? get homeFolderNames => switch (homeFolderMode) {
+    HomeFolderMode.camera => const ['Camera'],
+    HomeFolderMode.selected => selectedHomeFolders.toList()..sort(),
+    HomeFolderMode.all => null,
+  };
+  String get homeFolderLabel => switch (homeFolderMode) {
+    HomeFolderMode.camera => 'Showing Camera folder only',
+    HomeFolderMode.selected =>
+      'Showing ${selectedHomeFolders.length} selected folder${selectedHomeFolders.length == 1 ? '' : 's'}',
+    HomeFolderMode.all => 'Showing all folders',
+  };
+
+  /// Default for the home folder filter: camera-only on a fresh install,
+  /// all folders for existing users (any saved 2.3.0 preference) so an
+  /// update never makes photos appear to vanish.
+  static HomeFolderMode resolveHomeFolderMode(SharedPreferences prefs) {
+    final saved = prefs.getString('moss_home_folders_mode');
+    for (final m in HomeFolderMode.values) {
+      if (m.name == saved) return m;
+    }
+    const existingSignals = [
+      'moss_columns',
+      'moss_photos_view',
+      'moss_folder_view',
+      'moss_favourites',
+      'notes',
+      'moss_pin_hash',
+      'appLock',
+    ];
+    return existingSignals.any(prefs.containsKey)
+        ? HomeFolderMode.all
+        : HomeFolderMode.camera;
+  }
+
+  Future<void> setHomeFolderMode(
+    HomeFolderMode mode, {
+    Set<String>? selected,
+  }) async {
+    homeFolderMode = mode;
+    if (selected != null) {
+      selectedHomeFolders
+        ..clear()
+        ..addAll(selected);
+    }
+    clearSelection();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('moss_home_folders_mode', mode.name);
+    await prefs.setStringList(
+      'moss_home_folders_selected',
+      selectedHomeFolders.toList()..sort(),
+    );
+    _updateQuery();
+  }
+
+  Future<bool> createCustomAlbum(String name) async {
+    final clean = name.trim();
+    if (clean.isEmpty || customAlbums.contains(clean)) return false;
+    customAlbums = [...customAlbums, clean];
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList('moss_custom_albums', customAlbums);
+    notifyListeners();
+    return true;
+  }
   int? filterYear;
   int? filterMonth;
   int? filterDay;
@@ -425,8 +503,21 @@ class GalleryProvider extends ChangeNotifier {
       final k = (a.createDateTime.year, a.createDateTime.month);
       monthCounts[k] = (monthCounts[k] ?? 0) + 1;
     }
+    const priority = ['Camera', 'Screenshots', 'Downloads'];
     final folders = folderCounts.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
+      ..sort((a, b) {
+        final pa = priority.indexOf(a.key);
+        final pb = priority.indexOf(b.key);
+        if (pa >= 0 || pb >= 0) {
+          if (pa < 0) return 1;
+          if (pb < 0) return -1;
+          return pa.compareTo(pb);
+        }
+        final recent = covers[b.key]!.createDateTime.compareTo(
+          covers[a.key]!.createDateTime,
+        );
+        return recent != 0 ? recent : b.value.compareTo(a.value);
+      });
     final months = monthCounts.entries.toList()
       ..sort(
         (a, b) => b.key.$1 != a.key.$1
@@ -654,6 +745,7 @@ class GalleryProvider extends ChangeNotifier {
   bool _closed = false;
   bool _catalogWanted = false;
   bool _catalogStale = false;
+  bool _mediaChanged = false;
   bool catalogReady = false;
   String? catalogError;
   int _catalogGen = 0;
@@ -672,6 +764,7 @@ class GalleryProvider extends ChangeNotifier {
       month: filterMonth,
       day: filterDay,
       minBytes: minSizeBytes,
+      folders: homeFolderNames,
       only: switch (chip) {
         MossFilter.favourites => favourites.toList(),
         MossFilter.duplicates => duplicateIds.toList(),
@@ -697,7 +790,11 @@ class GalleryProvider extends ChangeNotifier {
       sizesUnavailable = false;
       _purgeExpiredTrash();
     }
-    if (catalogReady && changed && !_matchesCatalog(next)) {
+    final mediaChanged = _mediaChanged;
+    _mediaChanged = false;
+    if (catalogReady &&
+        (mediaChanged || changed) &&
+        !_matchesCatalog(next)) {
       // Media changed under a cached catalog: refresh now if a catalog
       // screen is showing, otherwise mark stale and refresh on return.
       if (_catalogWanted) {
@@ -723,6 +820,7 @@ class GalleryProvider extends ChangeNotifier {
 
   bool _matchesCatalog(Timeline next) {
     if (hasActiveFilters ||
+        homeFoldersActive ||
         chip != MossFilter.all ||
         sort != SortMode.dateNew ||
         assets.length != next.count)
@@ -750,7 +848,10 @@ class GalleryProvider extends ChangeNotifier {
     unawaited(loadLibrary());
   }
 
-  void _mediaChange(MethodCall call) => scheduleRefresh();
+  void _mediaChange(MethodCall call) {
+    _mediaChanged = true;
+    scheduleRefresh();
+  }
   void scheduleRefresh() {
     _changeTimer?.cancel();
     _changeTimer = Timer(const Duration(milliseconds: 350), () async {
@@ -854,6 +955,14 @@ class GalleryProvider extends ChangeNotifier {
       _loadNotes(prefs);
     } on FormatException {
       notes.clear();
+    }
+    homeFolderMode = resolveHomeFolderMode(prefs);
+    selectedHomeFolders
+      ..clear()
+      ..addAll(prefs.getStringList('moss_home_folders_selected') ?? []);
+    customAlbums = prefs.getStringList('moss_custom_albums') ?? [];
+    if (!prefs.containsKey('moss_home_folders_mode')) {
+      await prefs.setString('moss_home_folders_mode', homeFolderMode.name);
     }
     deviceUnlock = prefs.getBool("deviceUnlock") ?? false;
     _pinHash = prefs.getString('moss_pin_hash');
@@ -1797,6 +1906,9 @@ class GalleryProvider extends ChangeNotifier {
     for (final id in selected)
       if ((_pinned[id] ?? byId(id)) case final a?) a,
   ];
+
+  bool get hasIndexedText =>
+      notes.values.any((fields) => (fields['index'] ?? []).any((v) => v.trim().isNotEmpty));
 
   /// Search by name, folder, type word, or date ("2026-10", "Oct 2026").
   List<AssetEntity> search(String query) {

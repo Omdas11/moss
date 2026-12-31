@@ -1,7 +1,4 @@
-import 'workbench.dart';
-
 import 'package:flutter/material.dart';
-import 'package:photo_manager/photo_manager.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/gallery_provider.dart';
@@ -9,55 +6,163 @@ import '../providers/theme_provider.dart';
 import '../services/diagnostics.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'locked_screen.dart';
 import 'logs_screen.dart';
 
-/// Profile tab: Moss logo + version, theme picker (6 themes + mode),
-/// and a storage breakdown. Fully offline.
-class ProfileScreen extends StatefulWidget {
+/// Settings (Phase 4 order): Appearance, Library, Privacy, About.
+/// Storage lives in the Tools tab; Albums/tags/journal lives in Albums.
+class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key, this.active = true});
   final bool active;
 
   @override
-  State<ProfileScreen> createState() => _ProfileScreenState();
-}
-
-class _ProfileScreenState extends State<ProfileScreen> {
-  bool _wasActive = false;
-  @override
   Widget build(BuildContext context) {
     final gallery = context.watch<GalleryProvider>();
     final themeProvider = context.watch<ThemeProvider>();
-    final active = widget.active && gallery.hasPermission && !gallery.loading;
-    if (active) {
-      final entered = !_wasActive;
-      if (entered || (!gallery.sizesComplete && !gallery.sizesUnavailable)) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || !widget.active || gallery.loading) return;
-          gallery.ensureSizes();
-          if (entered) gallery.refreshFreeSpace();
-        });
-      }
-    }
-    _wasActive = active;
     final scheme = Theme.of(context).colorScheme;
-
-    final photos = gallery.assets
-        .where((a) => a.type == AssetType.image)
-        .length;
-    final videos = gallery.assets
-        .where((a) => a.type == AssetType.video)
-        .length;
-
+    Widget heading(String text) => Padding(
+      padding: const EdgeInsets.only(top: 24, bottom: 12),
+      child: Text(text, style: Theme.of(context).textTheme.titleLarge),
+    );
     return Scaffold(
       appBar: AppBar(
         title: const Text('Settings'),
         actions: const [ThemeModeButton()],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
         children: [
-          Text('About', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 12),
+          heading('Appearance'),
+          Wrap(
+            spacing: MossStyle.space8,
+            runSpacing: MossStyle.space8,
+            children: [
+              for (final def in MossThemes.all)
+                _ThemePreviewCard(
+                  def: def,
+                  selected: themeProvider.themeId == def.id,
+                  onTap: () => themeProvider.setTheme(def.id),
+                ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              for (final mode in MossThemeMode.values)
+                ChoiceChip(
+                  avatar: Icon(switch (mode) {
+                    MossThemeMode.system => Icons.brightness_auto_outlined,
+                    MossThemeMode.light => Icons.light_mode_outlined,
+                    MossThemeMode.dark => Icons.dark_mode_outlined,
+                  }, size: 18),
+                  label: Text(mode.label),
+                  selected: themeProvider.mode == mode,
+                  onSelected: (_) => themeProvider.setMode(mode),
+                ),
+            ],
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Pure black'),
+            subtitle: const Text('True black background in Dark mode'),
+            value: themeProvider.pureBlack,
+            onChanged: themeProvider.setPureBlack,
+          ),
+          heading('Library'),
+          Card(
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.folder_outlined),
+                  title: const Text('Home folders'),
+                  subtitle: Text(gallery.homeFolderLabel),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => showHomeFoldersSheet(context, gallery),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.grid_view_rounded),
+                  title: const Text('Grid size'),
+                  subtitle: Text('${gallery.columns} columns'),
+                  trailing: Wrap(
+                    spacing: 4,
+                    children: [
+                      for (final n in [3, 4, 5, 7])
+                        ChoiceChip(
+                          label: Text('$n'),
+                          selected: gallery.columns == n,
+                          onSelected: (_) => gallery.setColumns(n),
+                        ),
+                    ],
+                  ),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.sort_rounded),
+                  title: const Text('Default sort'),
+                  subtitle: Text(gallery.sort.label),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => showModalBottomSheet<void>(
+                    context: context,
+                    showDragHandle: true,
+                    builder: (sheet) => SafeArea(
+                      child: ListView(
+                        shrinkWrap: true,
+                        children: [
+                          for (final sort in SortMode.values)
+                            ListTile(
+                              leading: Icon(
+                                gallery.sort == sort
+                                    ? Icons.radio_button_checked
+                                    : Icons.radio_button_unchecked,
+                              ),
+                              title: Text(sort.label),
+                              onTap: () {
+                                gallery.setSort(sort);
+                                Navigator.pop(sheet);
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          heading('Privacy'),
+          Card(
+            child: Column(
+              children: [
+                SwitchListTile(
+                  title: const Text('App lock'),
+                  subtitle: Text(
+                    gallery.hasPin
+                        ? 'Require your PIN when Moss opens'
+                        : 'Set a PIN in the Locked folder first',
+                  ),
+                  value: gallery.appLock,
+                  onChanged: gallery.hasPin ? gallery.setAppLock : null,
+                ),
+                SwitchListTile(
+                  title: const Text('Device unlock'),
+                  subtitle: const Text(
+                    'Allow fingerprint or face unlock for the locked folder',
+                  ),
+                  value: gallery.deviceUnlock,
+                  onChanged: gallery.setDeviceUnlock,
+                ),
+                ListTile(
+                  leading: const Icon(Icons.lock_outline_rounded),
+                  title: const Text('Locked folder'),
+                  subtitle: Text('${gallery.locked.length} locked items'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => pushMoss(context, const LockedScreen()),
+                ),
+              ],
+            ),
+          ),
+          heading('About'),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(20),
@@ -83,7 +188,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ),
                         SizedBox(height: 2),
                         Text(
-                          'Build $kMossBuild  ·  Offline gallery',
+                          'Build $kMossBuild  \u00b7  Offline gallery',
                           style: TextStyle(fontSize: 13),
                         ),
                       ],
@@ -93,196 +198,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             ),
           ),
-          ListTile(
-            leading: const Icon(Icons.auto_stories),
-            title: const Text("Albums, tags & journal"),
-            subtitle: const Text("Browse by collection or date"),
-            onTap: () => pushMoss(context, const Notebooks()),
-          ),
-          const SizedBox(height: 16),
-          Text('Theme', style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 12),
-          Wrap(
-            spacing: MossStyle.space8,
-            runSpacing: MossStyle.space8,
-            children: [
-              for (final def in MossThemes.all)
-                _ThemePreviewCard(
-                  def: def,
-                  selected: themeProvider.themeId == def.id,
-                  onTap: () => themeProvider.setTheme(def.id),
-                ),
-            ],
-          ),
-          const SizedBox(height: 20),
-          Text('Appearance', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              for (final mode in MossThemeMode.values)
-                ChoiceChip(
-                  avatar: Icon(switch (mode) {
-                    MossThemeMode.system => Icons.brightness_auto_outlined,
-                    MossThemeMode.light => Icons.light_mode_outlined,
-                    MossThemeMode.dark => Icons.dark_mode_outlined,
-                  }, size: 18),
-                  label: Text(mode.label),
-                  selected: themeProvider.mode == mode,
-                  onSelected: (_) => themeProvider.setMode(mode),
-                ),
-            ],
-          ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Pure black'),
-            subtitle: const Text('True black background in Dark mode'),
-            value: themeProvider.pureBlack,
-            onChanged: themeProvider.setPureBlack,
-          ),
-          const SizedBox(height: 24),
-          Text('Storage', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 12),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          gallery.storageSummary,
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                      if (gallery.sizesUnavailable)
-                        IconButton(
-                          onPressed: gallery.ensureSizes,
-                          icon: const Icon(Icons.refresh),
-                          tooltip: 'Retry sizes',
-                        ),
-                      if (gallery.hasPermission &&
-                          !gallery.sizesComplete &&
-                          !gallery.sizesUnavailable)
-                        const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  // Segmented bar: photos vs videos (a true partition).
-                  _SegmentedBar(
-                    segments: [
-                      (gallery.photosBytes, scheme.primary, 'Photos'),
-                      (gallery.videosBytes, scheme.tertiary, 'Videos'),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  _BreakdownRow(
-                    label: 'Photos',
-                    bytes: gallery.photosBytes,
-                    total: gallery.totalKnownBytes,
-                    color: scheme.primary,
-                  ),
-                  _BreakdownRow(
-                    label: 'Videos',
-                    bytes: gallery.videosBytes,
-                    total: gallery.totalKnownBytes,
-                    color: scheme.tertiary,
-                  ),
-                  _BreakdownRow(
-                    label: 'Screenshots (included in Photos)',
-                    bytes: gallery.screenshotsBytes,
-                    total: gallery.totalKnownBytes,
-                    color: scheme.secondary,
-                  ),
-                  _BreakdownRow(
-                    label: 'Downloads (included in Photos)',
-                    bytes: gallery.downloadsBytes,
-                    total: gallery.totalKnownBytes,
-                    color: scheme.secondary,
-                  ),
-                  const Divider(height: 24),
-                  const Text(
-                    'Biggest folders',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 8),
-                  if (gallery.biggestFolders.isEmpty)
-                    const Text(
-                      'Sizes still scanning — check back in a moment.',
-                      style: TextStyle(color: Colors.grey),
-                    )
-                  else
-                    for (final f in gallery.biggestFolders)
-                      _BreakdownRow(
-                        label: f.$1,
-                        bytes: f.$2,
-                        total: gallery.totalKnownBytes,
-                        color: scheme.primary,
-                      ),
-                  const Divider(height: 24),
-                  _InfoRow(
-                    label: 'Duplicate waste',
-                    value: gallery.scanDone
-                        ? GalleryProvider.formatBytes(
-                            gallery.duplicateWasteBytes,
-                          )
-                        : 'Run the Duplicates scan to see this',
-                  ),
-                  _InfoRow(
-                    label: 'Trash',
-                    value:
-                        '${GalleryProvider.formatBytes(gallery.trashBytes)} '
-                        '(${gallery.trash.length} items, 30 days)',
-                  ),
-                  if (gallery.freeSpaceChecked &&
-                      gallery.freeSpaceBytes != null)
-                    _InfoRow(
-                      label: 'Free space on device',
-                      value: GalleryProvider.formatBytes(
-                        gallery.freeSpaceBytes!,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 24),
-          Text('Library', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 12),
-          Card(
-            child: Column(
-              children: [
-                _InfoRow(label: 'Photos', value: '$photos'),
-                _InfoRow(label: 'Videos', value: '$videos'),
-                _InfoRow(
-                  label: 'Favourites',
-                  value: '${gallery.favourites.length}',
-                ),
-                _InfoRow(
-                  label: 'Locked items',
-                  value: '${gallery.locked.length}',
-                ),
-                _InfoRow(
-                  label: 'Trash items',
-                  value: '${gallery.trash.length}',
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-          // Diagnostics: the persistent log — view, copy, share, clear.
           Card(
             child: ListTile(
               leading: const Icon(Icons.bug_report_outlined),
               title: const Text('Diagnostics & logs'),
-              subtitle: const Text('App log — helpful when reporting a bug'),
+              subtitle: const Text('App log \u2014 helpful when reporting a bug'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => pushMoss(context, const LogsScreen()),
             ),
@@ -290,7 +211,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           const SizedBox(height: 16),
           Center(
             child: Text(
-              'Moss is fully offline — no account, no cloud, no uploads.',
+              'Moss is fully offline \u2014 no account, no cloud, no uploads.',
               style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12),
               textAlign: TextAlign.center,
             ),
@@ -387,127 +308,6 @@ class _ThemePreviewCard extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// Segmented bar: one segment per (bytes, colour); widths by share.
-class _SegmentedBar extends StatelessWidget {
-  const _SegmentedBar({required this.segments});
-
-  final List<(int, Color, String)> segments;
-
-  @override
-  Widget build(BuildContext context) {
-    final total = segments.fold<int>(0, (p, e) => p + e.$1);
-    final scheme = Theme.of(context).colorScheme;
-    if (total <= 0) {
-      return Container(
-        height: 12,
-        decoration: BoxDecoration(
-          color: scheme.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(6),
-        ),
-      );
-    }
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(6),
-      child: Row(
-        children: [
-          for (final s in segments)
-            if (s.$1 > 0)
-              Expanded(
-                flex: s.$1,
-                child: Container(height: 12, color: s.$2),
-              ),
-        ],
-      ),
-    );
-  }
-}
-
-class _BreakdownRow extends StatelessWidget {
-  const _BreakdownRow({
-    required this.label,
-    required this.bytes,
-    required this.total,
-    required this.color,
-  });
-
-  final String label;
-  final int bytes;
-  final int total;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    final pct = total > 0 ? (bytes / total * 100) : 0.0;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(child: Text(label)),
-                    Text(
-                      GalleryProvider.formatBytes(bytes),
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: LinearProgressIndicator(
-                    value: total > 0 ? bytes / total : 0,
-                    minHeight: 6,
-                    backgroundColor: Theme.of(context)
-                        .colorScheme
-                        .surfaceContainerHighest,
-                    color: color,
-                  ),
-                ),
-                Text(
-                  '${pct.toStringAsFixed(1)}%',
-                  style: const TextStyle(fontSize: 11, color: Colors.grey),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _InfoRow extends StatelessWidget {
-  const _InfoRow({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(child: Text(label)),
-          const SizedBox(width: 12),
-          Flexible(
-            child: Text(
-              value,
-              textAlign: TextAlign.right,
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
-          ),
-        ],
       ),
     );
   }

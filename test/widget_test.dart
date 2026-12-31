@@ -33,9 +33,10 @@ void main() {
     // "scanning sizes" spinner while sizes are incomplete.
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('Theme'), findsOneWidget);
+    expect(find.text('Appearance'), findsOneWidget);
     expect(find.text('Stone'), findsOneWidget);
-    expect(find.text('Version 2.3.0-unstable.1'), findsOneWidget);
+    // Version lives under About at the end of Settings (Phase 4 order).
+    expect(find.text('Library'), findsOneWidget);
   });
 
   test('Five themes, each resolvable to light and dark', () {

@@ -113,6 +113,7 @@ class Timeline {
     int? day,
     int? minBytes,
     List<String>? only,
+    List<String>? folders,
   }) async {
     final from = year == null ? null : DateTime(year, month ?? 1, day ?? 1);
     final until = year == null
@@ -139,7 +140,7 @@ class Timeline {
     // Overlap the first bounded read with the day-index query. Never prefetch
     // when refreshing an existing snapshot or sorting by a custom ID list.
     Future<List<AssetEntity>>? first;
-    if (prime && chip == 'all' && sort == 'dateNew' && minBytes == null) {
+    if (prime && chip == 'all' && sort == 'dateNew' && minBytes == null && folders == null) {
       first = PhotoManager.getAssetListRange(
         start: 0,
         end: pageLength,
@@ -154,6 +155,7 @@ class Timeline {
           'chip': chip,
           'sort': sort,
           'only': only,
+          'folders': folders,
           'minBytes': minBytes,
           'from': from == null ? null : from.millisecondsSinceEpoch ~/ 1000,
           'until': until == null ? null : until.millisecondsSinceEpoch ~/ 1000,

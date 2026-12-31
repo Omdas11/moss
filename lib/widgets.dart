@@ -685,6 +685,134 @@ Future<(String, bool)?> showDestinationPicker(
   );
 }
 
+
+/// Home folder visibility picker (Phase 4 addition): Camera only,
+/// Selected folders, or All folders for the Photos grid. Folder names
+/// and counts come from the cached catalog; opening the sheet asks for
+/// the catalog if it is not loaded yet.
+Future<void> showHomeFoldersSheet(
+  BuildContext context,
+  GalleryProvider gallery,
+) {
+  gallery.needCatalog(true);
+  var mode = gallery.homeFolderMode;
+  final chosen = {...gallery.selectedHomeFolders};
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (sheet) => StatefulBuilder(
+      builder: (sheet, setState) {
+        final g = sheet.watch<GalleryProvider>();
+        final folders = g.catalogReady ? g.albumsSummary.folders : null;
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheet).height * .85,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 4, 20, 4),
+                  child: Text(
+                    'Home folders',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 20),
+                  child: Text(
+                    'Choose which folders appear on the Photos home grid. '
+                    'Albums, Search and Tools always show everything.',
+                  ),
+                ),
+                for (final m in HomeFolderMode.values)
+                  RadioListTile<HomeFolderMode>(
+                    value: m,
+                    groupValue: mode,
+                    title: Text(m.label),
+                    subtitle: Text(switch (m) {
+                      HomeFolderMode.camera =>
+                        'Default, like other gallery apps',
+                      HomeFolderMode.selected => 'Pick folders below',
+                      HomeFolderMode.all => 'Every folder on this device',
+                    }),
+                    onChanged: (v) => setState(() => mode = v!),
+                  ),
+                if (mode == HomeFolderMode.selected)
+                  Flexible(
+                    child: folders == null
+                        ? const Padding(
+                            padding: EdgeInsets.all(20),
+                            child: Row(
+                              children: [
+                                SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                ),
+                                SizedBox(width: 12),
+                                Text('Loading folders...'),
+                              ],
+                            ),
+                          )
+                        : ListView(
+                            shrinkWrap: true,
+                            children: [
+                              for (final f in folders)
+                                CheckboxListTile(
+                                  value: chosen.contains(f.key),
+                                  title: Text(f.key),
+                                  subtitle: Text('${f.value} items'),
+                                  onChanged: (v) => setState(() {
+                                    if (v == true) {
+                                      chosen.add(f.key);
+                                    } else {
+                                      chosen.remove(f.key);
+                                    }
+                                  }),
+                                ),
+                            ],
+                          ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                  child: Row(
+                    children: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(sheet),
+                        child: const Text('Cancel'),
+                      ),
+                      const Spacer(),
+                      FilledButton(
+                        onPressed:
+                            mode == HomeFolderMode.selected && chosen.isEmpty
+                            ? null
+                            : () async {
+                                await g.setHomeFolderMode(
+                                  mode,
+                                  selected: chosen,
+                                );
+                                if (sheet.mounted) Navigator.pop(sheet);
+                              },
+                        child: const Text('Apply'),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+  );
+}
+
 /// AppBar button that cycles the theme mode (System, Light, Dark).
 /// The theme itself is picked in Profile.
 class ThemeModeButton extends StatelessWidget {

@@ -11,6 +11,7 @@ internal fun timeline(resolver: ContentResolver, call: MethodCall): Map<String, 
     val sort = call.argument<String>("sort")
     val chip = call.argument<String>("chip")
     val ids = call.argument<List<String>>("only")?.toHashSet()
+    val folders = call.argument<List<String>>("folders")
     val minBytes = call.argument<Number>("minBytes")
     val pageSize = requireNotNull(call.argument<Int>("pageSize"))
     val args = mutableListOf<String>()
@@ -26,6 +27,14 @@ internal fun timeline(resolver: ContentResolver, call: MethodCall): Map<String, 
         "videos" -> where.add("media_type = 3")
         "screenshots" -> where.add("(_display_name LIKE '%screenshot%' OR bucket_display_name LIKE '%screenshot%')")
     }
+    if (folders != null) {
+        if (folders.isEmpty()) {
+            where.add("1 = 0")
+        } else {
+            where.add("bucket_display_name IN (${folders.joinToString(",") { "?" }})")
+            args.addAll(folders)
+        }
+    }
     val order = when (sort) {
         "sizeLarge" -> "_size DESC, _id DESC"
         "name" -> "_display_name ASC, _id ASC"
@@ -34,7 +43,7 @@ internal fun timeline(resolver: ContentResolver, call: MethodCall): Map<String, 
         else -> "date_added DESC"
     }
     val chronological = sort == "dateNew" || sort == "dateOld"
-    val ordered = if (!chronological || ids != null || minBytes != null || chip == "screenshots") ArrayList<String>() else null
+    val ordered = if (!chronological || ids != null || minBytes != null || chip == "screenshots" || folders != null) ArrayList<String>() else null
     val days = linkedMapOf<String,Int>()
     val hashes = ArrayList<Long>()
     val memories = ArrayList<String>()

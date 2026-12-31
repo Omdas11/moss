@@ -181,9 +181,9 @@ void main() {
     final gallery = _LoadedGallery()..loading = false;
     await _pumpPhotos(tester, gallery);
     expect(tester.takeException(), isNull);
-    expect(
-      find.text('No photos or videos found on this device.'),
-      findsOneWidget,
-    );
+    // Fresh-install default is Camera folder only, so the empty state
+    // explains the filter and offers Show all folders (Phase 4).
+    expect(find.textContaining('No photos in the Camera folder'), findsOneWidget);
+    expect(find.text('Show all folders'), findsOneWidget);
   });
 }

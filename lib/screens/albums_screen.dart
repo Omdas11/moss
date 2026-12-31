@@ -6,12 +6,8 @@ import 'package:provider/provider.dart';
 
 import '../providers/gallery_provider.dart';
 import '../widgets.dart';
-import 'collage_screen.dart';
-import 'duplicates_screen.dart';
-import 'locked_screen.dart';
-import 'tools_screen.dart';
-import 'trash_screen.dart';
 import 'viewer_screen.dart';
+import 'workbench.dart';
 
 class AlbumsScreen extends StatelessWidget {
   const AlbumsScreen({super.key, required this.onGoToPhotos});
@@ -26,43 +22,22 @@ class AlbumsScreen extends StatelessWidget {
     // recomputed when the catalog changes (Phase 1).
     final summary = gallery.albumsSummary;
     final videos = summary.videos;
-    final screenshots = summary.screenshots;
     final covers = summary.covers;
     final folders = summary.folders;
     final months = summary.months;
 
     final scale = MediaQuery.textScalerOf(context).scale(14);
-    final tools = <(IconData, String, VoidCallback)>[
-      (
-        Icons.copy_all_outlined,
-        'Duplicates',
-        () => pushMoss(context, const DuplicatesScreen()),
-      ),
-      (
-        Icons.lock_outline_rounded,
-        'Locked',
-        () => pushMoss(context, const LockedScreen()),
-      ),
-      (
-        Icons.delete_outline_rounded,
-        'Trash',
-        () => pushMoss(context, const TrashScreen()),
-      ),
-      (
-        Icons.grid_view_rounded,
-        'Collage',
-        () => pushMoss(context, const CollageScreen()),
-      ),
-      (
-        Icons.data_usage_rounded,
-        'Storage',
-        () => showStorageSheet(context),
-      ),
-    ];
     return Scaffold(
       appBar: AppBar(
         title: const Text('Albums'),
-        actions: const [SettingsButton()],
+        actions: [
+          IconButton(
+            tooltip: 'New album',
+            icon: const Icon(Icons.add),
+            onPressed: () => _newAlbum(context, gallery),
+          ),
+          const SettingsButton(),
+        ],
       ),
       body: CustomScrollView(
         slivers: [
@@ -87,11 +62,6 @@ class AlbumsScreen extends StatelessWidget {
                             MossFilter.videos,
                             Icons.play_circle_fill_rounded,
                             videos,
-                          ),
-                          (
-                            MossFilter.screenshots,
-                            Icons.screenshot_rounded,
-                            screenshots,
                           ),
                         ])
                           Padding(
@@ -145,32 +115,93 @@ class AlbumsScreen extends StatelessWidget {
                               ),
                             ),
                           ),
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: Material(
+                            color: scheme.primaryContainer,
+                            borderRadius: BorderRadius.circular(18),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(18),
+                              onTap: months.isEmpty
+                                  ? null
+                                  : () => _byMonth(context, gallery, months),
+                              child: Container(
+                                constraints: BoxConstraints(
+                                  minWidth:
+                                      (MediaQuery.sizeOf(context).width - 48) /
+                                      3,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 14,
+                                ),
+                                child: Column(
+                                  children: [
+                                    Icon(
+                                      Icons.calendar_month_outlined,
+                                      color: scheme.onPrimaryContainer,
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      'By month',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelLarge
+                                          ?.copyWith(
+                                            color: scheme.onPrimaryContainer,
+                                          ),
+                                    ),
+                                    Text(
+                                      '${months.length}',
+                                      style: TextStyle(
+                                        color: scheme.onPrimaryContainer,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 24),
-                  Text(
-                    'Library tools',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
                   const SizedBox(height: 8),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.auto_stories),
+                    title: const Text('Albums, tags & journal'),
+                    subtitle: const Text('Browse by collection or date'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => pushMoss(context, const Notebooks()),
+                  ),
+                  if (gallery.customAlbums.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      'Moss albums',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
                       children: [
-                        for (final (icon, label, open) in tools)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: ActionChip(
-                              avatar: Icon(icon, size: 18),
-                              label: Text(label),
-                              onPressed: open,
+                        for (final name in gallery.customAlbums)
+                          ActionChip(
+                            avatar: const Icon(
+                              Icons.photo_album_outlined,
+                              size: 18,
+                            ),
+                            label: Text(name),
+                            onPressed: () => pushMoss(
+                              context,
+                              _CustomAlbumView(name: name),
                             ),
                           ),
                       ],
                     ),
-                  ),
-                  const SizedBox(height: 12),
+                  ],
+                  const SizedBox(height: 16),
                   Row(
                     children: [
                       Expanded(
@@ -180,43 +211,9 @@ class AlbumsScreen extends StatelessWidget {
                         ),
                       ),
                       TextButton.icon(
-                        onPressed: months.isEmpty
-                            ? null
-                            : () => showModalBottomSheet<void>(
-                                context: context,
-                                showDragHandle: true,
-                                builder: (sheet) => SafeArea(
-                                  child: ListView.builder(
-                                    itemCount: months.length,
-                                    itemBuilder: (_, i) {
-                                      final e = months[i];
-                                      return ListTile(
-                                        title: Text(
-                                          GalleryProvider.formatMonthYear(
-                                            e.key.$1,
-                                            e.key.$2,
-                                          ),
-                                        ),
-                                        trailing: Text('${e.value}'),
-                                        onTap: () {
-                                          Navigator.pop(sheet);
-                                          gallery.clearFilters();
-                                          gallery.setMonthFilter(
-                                            e.key.$1,
-                                            e.key.$2,
-                                          );
-                                          onGoToPhotos();
-                                        },
-                                      );
-                                    },
-                                  ),
-                                ),
-                              ),
-                        icon: const Icon(
-                          Icons.calendar_month_outlined,
-                          size: 18,
-                        ),
-                        label: const Text('By month'),
+                        onPressed: () => _newAlbum(context, gallery),
+                        icon: const Icon(Icons.add, size: 18),
+                        label: const Text('New album'),
                       ),
                     ],
                   ),
@@ -285,6 +282,141 @@ class AlbumsScreen extends StatelessWidget {
     );
   }
 
+  void _byMonth(
+    BuildContext context,
+    GalleryProvider gallery,
+    List<MapEntry<(int, int), int>> months,
+  ) {
+    // Months grouped by year (Phase 4).
+    final years = <int, List<MapEntry<(int, int), int>>>{};
+    for (final e in months) {
+      years.putIfAbsent(e.key.$1, () => []).add(e);
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheet) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (final year in years.entries) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+                child: Text(
+                  '${year.key}',
+                  style: Theme.of(sheet).textTheme.titleMedium,
+                ),
+              ),
+              for (final e in year.value)
+                ListTile(
+                  title: Text(
+                    GalleryProvider.formatMonthYear(e.key.$1, e.key.$2),
+                  ),
+                  trailing: Text('${e.value}'),
+                  onTap: () {
+                    Navigator.pop(sheet);
+                    gallery.clearFilters();
+                    gallery.setMonthFilter(e.key.$1, e.key.$2);
+                    onGoToPhotos();
+                  },
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _newAlbum(
+    BuildContext context,
+    GalleryProvider gallery,
+  ) async {
+    final controller = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('New album'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Album name',
+            hintText: 'e.g. Holiday 2026',
+          ),
+          onSubmitted: (v) => Navigator.pop(dialog, v),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, controller.text),
+            child: const Text('Create'),
+          ),
+        ],
+      ),
+    );
+    if (name == null || !context.mounted) return;
+    final created = await gallery.createCustomAlbum(name);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          created
+              ? 'Album "${name.trim()}" created. Select photos and use '
+                    'Add to album to fill it.'
+              : 'That album already exists.',
+        ),
+      ),
+    );
+  }
+}
+
+/// A user-created Moss album (collection, not a device folder).
+class _CustomAlbumView extends StatelessWidget {
+  const _CustomAlbumView({required this.name});
+  final String name;
+  @override
+  Widget build(BuildContext context) {
+    final gallery = context.watch<GalleryProvider>();
+    final items = gallery.assets
+        .where((a) => (gallery.notes[a.id]?['album'] ?? []).contains(name))
+        .toList();
+    return Scaffold(
+      appBar: AppBar(title: Text(name)),
+      body: items.isEmpty
+          ? const Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                  'No photos yet. Select photos in the grid, open More, '
+                  'and choose Add to album.',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            )
+          : GridView.builder(
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 4,
+                mainAxisSpacing: 2,
+                crossAxisSpacing: 2,
+              ),
+              itemCount: items.length,
+              itemBuilder: (_, i) => AssetThumb(
+                asset: items[i],
+                size: 100,
+                borderRadius: 0,
+                isFavourite: gallery.isFavourite(items[i].id),
+                onTap: () => pushMoss(
+                  context,
+                  ViewerScreen(items: items, initialIndex: i),
+                ),
+              ),
+            ),
+    );
+  }
 }
 
 /// One device folder: grid / compact grid / list, long-press to select,

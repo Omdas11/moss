@@ -56,7 +56,7 @@ void main() {
   });
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
   testWidgets(
-    'Grid and scrolling issue no size or full-file requests, Settings loads once',
+    'Grid and scrolling issue no size requests, Settings loads no sizes',
     (t) async {
       final g = _Gallery()..assets = List.generate(10000, _Probe.new);
       await t.pumpWidget(
@@ -74,10 +74,14 @@ void main() {
       await t.pump(const Duration(milliseconds: 400));
       expect(queries, 0);
       expect(_Probe.calls, 0);
+      // Header hides on scroll down (Phase 4); scroll back up to reveal.
+      await t.drag(find.byType(CustomScrollView).first, const Offset(0, 600));
+      await t.pump(const Duration(milliseconds: 400));
       await t.tap(find.byTooltip('Settings'));
       await t.pump();
       await t.pump();
-      expect(queries, 1);
+      // Storage moved to Tools (Phase 4): Settings issues no size query.
+      expect(queries, 0);
       await t.pumpWidget(const SizedBox.shrink());
       await t.pump(const Duration(milliseconds: 10));
       expect(_Probe.calls, 0);

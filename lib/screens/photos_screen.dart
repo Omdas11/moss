@@ -24,8 +24,31 @@ class _PhotosScreenState extends State<PhotosScreen> {
   final _touches = <int, Offset>{};
   double? _distance;
   GridMetrics? _grid;
+  bool _headerVisible = true;
+  double _lastOffset = 0;
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_onScroll);
+  }
+
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    final offset = _scroll.offset;
+    final delta = offset - _lastOffset;
+    _lastOffset = offset;
+    if (offset <= 40 && !_headerVisible) {
+      setState(() => _headerVisible = true);
+    } else if (delta > 10 && offset > 120 && _headerVisible) {
+      setState(() => _headerVisible = false);
+    } else if (delta < -10 && !_headerVisible) {
+      setState(() => _headerVisible = true);
+    }
+  }
+
   @override
   void dispose() {
+    _scroll.removeListener(_onScroll);
     _scroll.dispose();
     super.dispose();
   }
@@ -105,6 +128,8 @@ class _PhotosScreenState extends State<PhotosScreen> {
         g.filterMonth,
         g.filterDay,
         g.minSizeBytes,
+        g.homeFolderMode,
+        g.selectedHomeFolders.length,
         g.selected.isNotEmpty,
         g.timeline == null ? g.assets.length : 0,
       ),
@@ -137,6 +162,37 @@ class _PhotosScreenState extends State<PhotosScreen> {
           SizedBox(height: 12),
           Text('Loading your photos…'),
         ],
+      );
+    } else if (empty && gallery.homeFoldersActive && !gallery.hasActiveFilters) {
+      body = Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.folder_off_outlined, size: 48),
+              const SizedBox(height: 16),
+              Text(
+                gallery.homeFolderMode == HomeFolderMode.camera
+                    ? 'No photos in the Camera folder yet. '
+                          'Other folders are hidden on the home grid.'
+                    : 'No photos in the selected folders. '
+                          'Other folders are hidden on the home grid.',
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: () =>
+                    gallery.setHomeFolderMode(HomeFolderMode.all),
+                child: const Text('Show all folders'),
+              ),
+              TextButton(
+                onPressed: () => showHomeFoldersSheet(context, gallery),
+                child: const Text('Choose folders'),
+              ),
+            ],
+          ),
+        ),
       );
     } else if (empty && !gallery.hasActiveFilters) {
       body = Center(
@@ -195,6 +251,32 @@ class _PhotosScreenState extends State<PhotosScreen> {
                       ),
                     ),
                   ),
+                if (gallery.homeFoldersActive)
+                  SliverToBoxAdapter(
+                    child: ListTile(
+                      leading: Icon(
+                        Icons.folder_outlined,
+                        color: scheme.primary,
+                      ),
+                      title: Text(gallery.homeFolderLabel),
+                      trailing: Wrap(
+                        spacing: 4,
+                        children: [
+                          TextButton(
+                            onPressed: () =>
+                                showHomeFoldersSheet(context, gallery),
+                            child: const Text('Change'),
+                          ),
+                          TextButton(
+                            onPressed: () => gallery.setHomeFolderMode(
+                              HomeFolderMode.all,
+                            ),
+                            child: const Text('Show all'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 if (gallery.hasActiveFilters)
                   SliverToBoxAdapter(
                     child: ListTile(
@@ -245,9 +327,14 @@ class _PhotosScreenState extends State<PhotosScreen> {
       bottom: false,
       child: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 6, 4),
-            child: Row(
+          AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOut,
+            child: (!_headerVisible && !selecting)
+                ? const SizedBox(width: double.infinity, height: 0)
+                : Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 6, 4),
+                    child: Row(
               children: [
                 if (selecting) ...[
                   IconButton(
@@ -280,7 +367,7 @@ class _PhotosScreenState extends State<PhotosScreen> {
                   PopupMenuButton<String>(
                     tooltip: 'Sort, filter and view',
                     icon: Badge(
-                      isLabelVisible: gallery.hasActiveFilters,
+                      isLabelVisible: gallery.hasActiveFilters || gallery.homeFoldersActive,
                       child: const Icon(Icons.tune_rounded),
                     ),
                     onSelected: (value) {
@@ -288,6 +375,8 @@ class _PhotosScreenState extends State<PhotosScreen> {
                         _showSortMenu(context, gallery);
                       } else if (value == 'filter') {
                         _showFilterSheet(context, gallery);
+                      } else if (value == 'folders') {
+                        showHomeFoldersSheet(context, gallery);
                       } else {
                         gallery.setPhotosView(MossView.values.byName(value));
                       }
@@ -309,6 +398,14 @@ class _PhotosScreenState extends State<PhotosScreen> {
                           title: Text('Filter'),
                         ),
                       ),
+                      const PopupMenuItem(
+                        value: 'folders',
+                        child: ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.folder_outlined),
+                          title: Text('Home folders'),
+                        ),
+                      ),
                       const PopupMenuDivider(),
                       for (final v in MossView.values)
                         CheckedPopupMenuItem(
@@ -320,8 +417,9 @@ class _PhotosScreenState extends State<PhotosScreen> {
                   ),
                   const SettingsButton(fromPhotos: true),
                 ],
-              ],
-            ),
+                      ],
+                    ),
+                  ),
           ),
           Expanded(child: body),
         ],
