@@ -282,21 +282,37 @@ class _PhotosScreenState extends State<PhotosScreen> {
                   ),
                 if (showBanner)
                   SliverToBoxAdapter(
-                    child: ListTile(
-                      leading: Icon(
-                        Icons.folder_outlined,
-                        color: scheme.primary,
-                      ),
-                      title: Text(gallery.homeFolderLabel),
-                      trailing: Wrap(
-                        spacing: 4,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+                      child: Row(
                         children: [
+                          Icon(Icons.folder_outlined, color: scheme.primary),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              gallery.homeFolderLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
                           TextButton(
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                              ),
+                              minimumSize: const Size(0, 40),
+                            ),
                             onPressed: () =>
                                 showHomeFoldersSheet(context, gallery),
                             child: const Text('Change'),
                           ),
                           TextButton(
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                              ),
+                              minimumSize: const Size(0, 40),
+                            ),
                             onPressed: () => gallery.setHomeFolderMode(
                               HomeFolderMode.all,
                             ),
@@ -770,7 +786,7 @@ class _MemoriesState extends State<_Memories> {
             ),
             const SizedBox(height: 10),
             SizedBox(
-              height: 118,
+              height: 126,
               child: FutureBuilder<List<AssetEntity>>(
                 future: _items,
                 builder: (_, s) {
