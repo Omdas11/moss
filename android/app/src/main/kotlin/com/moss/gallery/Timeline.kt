@@ -40,6 +40,10 @@ internal fun timeline(resolver: ContentResolver, call: MethodCall): Map<String, 
     val memories = ArrayList<String>()
     val today = Calendar.getInstance()
     val date = Calendar.getInstance()
+    var dayStart = Long.MAX_VALUE
+    var dayEnd = Long.MIN_VALUE
+    var dayKey = ""
+    var anniversary = false
     var count = 0
     var videos = 0
     val cursor = resolver.query(MediaStore.Files.getContentUri("external"),
@@ -50,16 +54,25 @@ internal fun timeline(resolver: ContentResolver, call: MethodCall): Map<String, 
             val id = it.getLong(0)
             if (ids != null && id.toString() !in ids) continue
             val seconds = it.getLong(1)
-            date.timeInMillis = seconds * 1000L
-            val year = date.get(Calendar.YEAR)
-            val month = date.get(Calendar.MONTH)
-            val day = date.get(Calendar.DAY_OF_MONTH)
-            if (chronological) {
-                val key = (year * 10000 + (month + 1) * 100 + day).toString()
-                days[key] = (days[key] ?: 0) + 1
+            // Calendar conversion is expensive. Cache local midnight bounds
+            // for the current day, including short and long DST days.
+            if (seconds < dayStart || seconds >= dayEnd) {
+                date.timeInMillis = seconds * 1000L
+                val year = date.get(Calendar.YEAR)
+                val month = date.get(Calendar.MONTH)
+                val day = date.get(Calendar.DAY_OF_MONTH)
+                dayKey = (year * 10000 + (month + 1) * 100 + day).toString()
+                anniversary = year < today.get(Calendar.YEAR) &&
+                    month == today.get(Calendar.MONTH) && day == today.get(Calendar.DAY_OF_MONTH)
+                date.clear()
+                date.set(year, month, day)
+                dayStart = date.timeInMillis / 1000L
+                date.clear()
+                date.set(year, month, day + 1)
+                dayEnd = date.timeInMillis / 1000L
             }
-            if (year < today.get(Calendar.YEAR) && month == today.get(Calendar.MONTH) &&
-                day == today.get(Calendar.DAY_OF_MONTH)) memories.add(id.toString())
+            if (chronological) days[dayKey] = (days[dayKey] ?: 0) + 1
+            if (anniversary) memories.add(id.toString())
             ordered?.add(id.toString())
             if (it.getInt(2) == 3) videos++
             if (count % pageSize == 0) hashes.add(17L)

@@ -12,6 +12,7 @@ import 'screens/photos_screen.dart';
 import 'screens/profile_screen.dart';
 import 'screens/search_screen.dart';
 import 'services/diagnostics.dart';
+import 'services/thumbnail.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -96,7 +97,32 @@ class MossApp extends StatelessWidget {
     return MultiProvider(
       providers: [
         ChangeNotifierProvider(create: (_) => ThemeProvider()..load()),
-        ChangeNotifierProvider(create: (_) => GalleryProvider()..init()),
+        ChangeNotifierProvider(
+          create: (_) {
+            final gallery = GalleryProvider();
+            // Overlap one visible row with building the native day index.
+            gallery.warmFirstRow = (assets) {
+              if (!context.mounted || gallery.photosView == MossView.list)
+                return;
+              final compact = gallery.photosView == MossView.compact;
+              final columns = compact ? 5 : gallery.columns;
+              final gap = compact ? 4.0 : 8.0;
+              final view = View.of(context);
+              final tile =
+                  (view.physicalSize.width -
+                      (32 + gap * (columns - 1)) * view.devicePixelRatio) /
+                  columns;
+              for (final asset in assets.take(columns)) {
+                precacheImage(
+                  GridThumbnail(asset, thumbnailBucket(tile)),
+                  context,
+                  onError: (_, _) {},
+                );
+              }
+            };
+            return gallery..init();
+          },
+        ),
       ],
       child: Consumer<ThemeProvider>(
         builder: (context, themeProvider, _) {
