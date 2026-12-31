@@ -22,6 +22,7 @@ jobs:
           flutter pub get --enforce-lockfile
           sed -i '/_firstThumbnail!.stop();/a\    print("MOSS_TIME count=\${timeline?.count} ms=\${_firstThumbnail!.elapsedMilliseconds}");' lib/providers/gallery_provider.dart
           sed -i '/final entry = LogEntry(/i\    if (level == "error") print("MOSS_ERROR $message");' lib/services/diagnostics.dart
+          sed -i '/WidgetsFlutterBinding.ensureInitialized();/a\    WidgetsBinding.instance.addTimingsCallback((batch) { for (final f in batch) { print("MOSS_FRAME ${f.buildDuration.inMicroseconds} ${f.rasterDuration.inMicroseconds}"); } });' lib/main.dart
           grep MOSS_TIME lib/providers/gallery_provider.dart
           flutter build apk --release --target-platform android-x64
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

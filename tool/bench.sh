@@ -28,3 +28,13 @@ for trial in 1 2 3; do
   adb logcat -d | grep -E 'MOSS_|flutter|FATAL EXCEPTION' | tail -40 || true
   adb logcat -d | grep 'MOSS_TIME count=1[0-9]\{4\} '
 done
+adb logcat -c
+adb shell 'for i in 1 2 3 4 5; do input swipe 230 650 230 180 95; sleep 0.6; done'
+sleep 3
+adb logcat -d | grep MOSS_FRAME > frames.txt
+python - <<'PY'
+frames=[list(map(int,l.split('MOSS_FRAME ')[-1].split())) for l in open('frames.txt')]
+for i,label in enumerate(['build','raster']):
+    t=sorted(frame[i] for frame in frames)
+    print(label,len(t), 'median us',t[len(t)//2],'p95 us',t[int(.95*len(t))], 'over 16.67ms',sum(x>16667 for x in t))
+PY
