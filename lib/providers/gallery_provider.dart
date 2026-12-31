@@ -419,13 +419,19 @@ class GalleryProvider extends ChangeNotifier {
 
   Future<void> _saveJob(JobState job) async {
     job.updatedAt = DateTime.now().millisecondsSinceEpoch;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('moss_job_${job.type.wireName}', job.encode());
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('moss_job_${job.type.wireName}', job.encode());
+    } catch (_) {
+      // Persistence is best-effort; never fail the job over it.
+    }
   }
 
   Future<void> _clearJob(MossJobType type) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('moss_job_${type.wireName}');
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('moss_job_${type.wireName}');
+    } catch (_) {}
     if (type == MossJobType.duplicates) duplicateJob = null;
     if (type == MossJobType.photoIndex) indexJob = null;
   }

@@ -230,12 +230,15 @@ Map<int, List<MapEntry<(int, int), int>>> groupMonthsByYear(
     if (d.month == today.month && d.day == today.day) {
       exact.add(item);
     } else {
-      // Day-of-year distance, ignoring leap drift of one day.
-      final a = DateTime(today.year, d.month, d.day);
-      if (a.difference(DateTime(today.year, today.month, today.day)).inDays.abs() <=
-          nearbyDays) {
-        nearby.add(item);
+      // Calendar distance, wrapping the year boundary (Dec 31 <-> Jan 2)
+      // and ignoring leap drift of one day.
+      final t = DateTime(today.year, today.month, today.day);
+      var best = 1 << 30;
+      for (final y in [today.year - 1, today.year, today.year + 1]) {
+        final diff = DateTime(y, d.month, d.day).difference(t).inDays.abs();
+        if (diff < best) best = diff;
       }
+      if (best <= nearbyDays) nearby.add(item);
     }
   }
   int byDateDesc(T a, T b) => dateOf(b).compareTo(dateOf(a));

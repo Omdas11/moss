@@ -238,7 +238,7 @@ class AlbumsScreen extends StatelessWidget {
                 mainAxisExtent:
                     (MediaQuery.sizeOf(context).width - 44) * .43 +
                     scale * 2.3 +
-                    14,
+                    22,
               ),
               itemCount: folders.length,
               itemBuilder: (_, i) {
