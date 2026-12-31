@@ -1,0 +1,33 @@
+name: Attach verified Moss 2.3.0-unstable.1 APK
+on:
+  push:
+    branches: [distribution-v2.3.0-unstable.1]
+permissions:
+  contents: write
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify signed file
+        run: |
+          set -eu
+          unzip signed.zip
+          echo '230cf3e365822b48cbdaa820ea3310d4c6e632bd3c516a6cb7ac8500d1cc58d1  Moss-v2.3.0-unstable.1-arm64.apk' | sha256sum -c -
+          sha256sum -c Moss-v2.3.0-unstable.1-arm64.apk.sha256
+      - name: Attach to existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload v2.3.0-unstable.1 Moss-v2.3.0-unstable.1-arm64.apk Moss-v2.3.0-unstable.1-arm64.apk.sha256 -R Omdas11/moss
+      - name: Publish and check download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release edit v2.3.0-unstable.1 --draft=false --prerelease --latest=false -R Omdas11/moss
+          mkdir verify && cd verify
+          gh release download v2.3.0-unstable.1 -R Omdas11/moss
+          sha256sum -c ../Moss-v2.3.0-unstable.1-arm64.apk.sha256
