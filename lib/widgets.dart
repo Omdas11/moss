@@ -657,8 +657,8 @@ Future<(String, bool)?> showDestinationPicker(
   );
 }
 
-/// AppBar button that cycles the theme mode (System → Light → Dark →
-/// AMOLED). The theme itself is picked in Profile.
+/// AppBar button that cycles the theme mode (System, Light, Dark).
+/// The theme itself is picked in Profile.
 class ThemeModeButton extends StatelessWidget {
   const ThemeModeButton({super.key});
 
@@ -671,8 +671,6 @@ class ThemeModeButton extends StatelessWidget {
             ? Icons.light_mode
             : themeProvider.mode == MossThemeMode.dark
             ? Icons.dark_mode
-            : themeProvider.mode == MossThemeMode.amoled
-            ? Icons.nightlight_round
             : Icons.brightness_auto,
       ),
       tooltip: 'Theme: ${themeProvider.mode.label}',

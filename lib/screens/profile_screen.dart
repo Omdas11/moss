@@ -103,19 +103,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
           Text('Theme', style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 12),
           Wrap(
-            spacing: 8,
-            runSpacing: 8,
+            spacing: MossStyle.space8,
+            runSpacing: MossStyle.space8,
             children: [
               for (final def in MossThemes.all)
-                ChoiceChip(
-                  avatar: _Swatch(
-                    color: Theme.of(context).brightness == Brightness.dark
-                        ? def.swatchDark
-                        : def.swatchLight,
-                  ),
+                _ThemePreviewCard(
+                  def: def,
                   selected: themeProvider.themeId == def.id,
-                  label: Text(def.name),
-                  onSelected: (_) => themeProvider.setTheme(def.id),
+                  onTap: () => themeProvider.setTheme(def.id),
                 ),
             ],
           ),
@@ -132,13 +127,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     MossThemeMode.system => Icons.brightness_auto_outlined,
                     MossThemeMode.light => Icons.light_mode_outlined,
                     MossThemeMode.dark => Icons.dark_mode_outlined,
-                    MossThemeMode.amoled => Icons.circle,
                   }, size: 18),
                   label: Text(mode.label),
                   selected: themeProvider.mode == mode,
                   onSelected: (_) => themeProvider.setMode(mode),
                 ),
             ],
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Pure black'),
+            subtitle: const Text('True black background in Dark mode'),
+            value: themeProvider.pureBlack,
+            onChanged: themeProvider.setPureBlack,
           ),
           const SizedBox(height: 24),
           Text('Storage', style: Theme.of(context).textTheme.titleLarge),
@@ -300,20 +301,92 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 }
 
-class _Swatch extends StatelessWidget {
-  const _Swatch({required this.color});
+/// Theme preview card: a mini photo grid in the theme's own colours.
+class _ThemePreviewCard extends StatelessWidget {
+  const _ThemePreviewCard({
+    required this.def,
+    required this.selected,
+    required this.onTap,
+  });
 
-  final Color color;
+  final MossThemeDef def;
+  final bool selected;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: 28,
-      height: 28,
-      decoration: BoxDecoration(
-        color: color,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+    final brightness = Theme.of(context).brightness;
+    final bg = def.background(brightness);
+    final accent = def.accent(brightness);
+    final scheme = Theme.of(context).colorScheme;
+    // Mini grid tiles: accent shades over the theme background.
+    final tiles = [
+      accent,
+      Color.alphaBlend(accent.withValues(alpha: .55), bg),
+      Color.alphaBlend(accent.withValues(alpha: .30), bg),
+      Color.alphaBlend(accent.withValues(alpha: .75), bg),
+      Color.alphaBlend(accent.withValues(alpha: .40), bg),
+      accent,
+      Color.alphaBlend(accent.withValues(alpha: .30), bg),
+      accent,
+      Color.alphaBlend(accent.withValues(alpha: .60), bg),
+    ];
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '${def.name} theme',
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(MossStyle.radiusCard),
+        child: Container(
+          width: 104,
+          padding: const EdgeInsets.all(MossStyle.space8),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(MossStyle.radiusCard),
+            border: Border.all(
+              color: selected ? scheme.primary : scheme.outlineVariant,
+              width: selected ? 2 : 1,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(MossStyle.radiusGrid),
+                child: GridView.count(
+                  crossAxisCount: 3,
+                  mainAxisSpacing: 2,
+                  crossAxisSpacing: 2,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  children: [
+                    for (final tile in tiles) ColoredBox(color: tile),
+                  ],
+                ),
+              ),
+              const SizedBox(height: MossStyle.space8),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      def.name,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: brightness == Brightness.dark
+                            ? const Color(0xFFF2F4F2)
+                            : const Color(0xFF161A17),
+                      ),
+                    ),
+                  ),
+                  if (selected)
+                    Icon(Icons.check_circle, size: 18, color: accent),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

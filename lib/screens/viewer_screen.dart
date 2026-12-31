@@ -11,6 +11,7 @@ import 'package:provider/provider.dart';
 import 'package:video_player/video_player.dart';
 
 import '../providers/gallery_provider.dart';
+import '../theme.dart';
 import '../widgets.dart';
 import 'edit_screen.dart';
 
@@ -149,7 +150,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
     final isFav = gallery.isFavourite(asset.id);
 
     return Scaffold(
-      backgroundColor: Colors.black,
+      // Viewer is always black, whatever the theme or mode.
+      backgroundColor: MossStyle.viewerBackground,
       extendBodyBehindAppBar: true,
       extendBody: true,
       appBar: !_bars

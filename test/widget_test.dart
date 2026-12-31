@@ -33,12 +33,12 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('Theme'), findsOneWidget);
-    expect(find.text('Moss Emerald'), findsOneWidget);
+    expect(find.text('Stone'), findsOneWidget);
     expect(find.text('Version 2.3.0-unstable.1'), findsOneWidget);
   });
 
-  test('Six themes, each resolvable to light and dark', () {
-    expect(MossThemes.all.length, 6);
+  test('Five themes, each resolvable to light and dark', () {
+    expect(MossThemes.all.length, 5);
     for (final def in MossThemes.all) {
       expect(MossThemes.byId(def.id), def);
       final light = MossThemes.themeFor(def, brightness: Brightness.light);
