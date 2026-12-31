@@ -729,9 +729,12 @@ class GalleryProvider extends ChangeNotifier {
     MossLog().log('app', 'Moss $kMossVersion+$kMossBuild started');
     try {
       await _loadLocalState();
-      ready = true;
     } catch (e) {
       MossLog().log('init', 'Failed to load local state: $e', level: 'error');
+    } finally {
+      // Always leave the black gate screen, even if local state
+      // failed to load: defaults are safer than a dead app.
+      ready = true;
     }
     try {
       _permission = await PhotoManager.requestPermissionExtend();
@@ -747,7 +750,7 @@ class GalleryProvider extends ChangeNotifier {
     if (hasPermission) {
       await loadLibrary();
     }
-    await _importBackgroundResults();
+    await guardStartupStep('import background results', _importBackgroundResults);
   }
 
   /// Background (WorkManager) runs write results natively; import them

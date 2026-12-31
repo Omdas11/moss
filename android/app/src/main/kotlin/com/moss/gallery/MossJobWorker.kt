@@ -256,6 +256,24 @@ class MossJobWorker(context: Context, params: WorkerParameters) :
     }
 
     companion object {
+        /**
+         * Lazy, guarded WorkManager initialization. Auto-init via
+         * androidx.startup is removed in the manifest: it ran before
+         * any app code and could kill the process on open (2.4.1
+         * crash). Here a failure only fails the schedule request,
+         * which the Dart side reports; the app itself always opens.
+         */
+        fun ensureInitialized(context: Context) {
+            try {
+                WorkManager.initialize(
+                    context.applicationContext,
+                    androidx.work.Configuration.Builder().build(),
+                )
+            } catch (e: IllegalStateException) {
+                // Already initialized (e.g. second schedule call).
+            }
+        }
+
         fun enqueue(
             context: Context,
             type: String,
@@ -282,12 +300,14 @@ class MossJobWorker(context: Context, params: WorkerParameters) :
                         .build(),
                 )
                 .build()
+            ensureInitialized(context)
             WorkManager.getInstance(context).enqueueUniqueWork(
                 "moss-job-$type", ExistingWorkPolicy.REPLACE, request,
             )
         }
 
         fun cancel(context: Context, type: String) {
+            ensureInitialized(context)
             WorkManager.getInstance(context)
                 .cancelUniqueWork("moss-job-$type")
         }

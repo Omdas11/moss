@@ -1,9 +1,24 @@
-# Moss 2.4.1 · Polish from phone testing (prerelease)
+# Moss 2.4.2 · Crash-on-open fix (prerelease)
 
-Moss 2.4.1 fixes and improves what phone testing of 2.4.0 found.
-Back up important vault contents before upgrading. This build installs
-over 2.4.0 / v2.3.0-unstable.1; package ID, signing certificate, vault
-encryption and storage formats are unchanged.
+WARNING: Moss 2.4.1 (Build 9) crashes on opening ("App stop
+working") - do not install it. 2.4.2 fixes that crash and installs
+over 2.4.1 / 2.4.0 / v2.3.0-unstable.1 with data preserved; package
+ID, signing certificate, vault encryption and storage formats are
+unchanged. Back up important vault contents before upgrading.
+
+Cause: 2.4.1 added Android WorkManager for scheduled background
+jobs, and work-runtime 2.10 auto-initialized itself at process
+start (androidx.startup InitializationProvider), before any Moss
+code ran. On affected devices that initialization throws inside
+the content provider and Android kills the process on every open.
+2.4.2 removes the auto-initializer: WorkManager now initializes
+lazily and guarded, only when a background job is scheduled or
+cancelled, and a scheduling failure is reported in-app instead of
+crashing. Optional startup steps (background result import,
+backdrop image) are likewise isolated so they can never stop the
+app opening.
+
+Everything below is the 2.4.1 polish content, unchanged:
 
 - Theme preview tiles have rounded corners, and changing theme or mode
   plays a circle-growing reveal from the tap point (skipped with

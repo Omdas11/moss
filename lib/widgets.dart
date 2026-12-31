@@ -1065,6 +1065,9 @@ class MossBackdrop extends StatelessWidget {
               cacheWidth: 720,
               filterQuality: FilterQuality.low,
               gaplessPlayback: true,
+              // A missing/corrupt backdrop asset must never break
+              // opening the app: fall back to the plain surface.
+              errorBuilder: (_, _, _) => ColoredBox(color: scheme.surface),
             ),
             DecoratedBox(
               decoration: BoxDecoration(

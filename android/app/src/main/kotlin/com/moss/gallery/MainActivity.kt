@@ -148,6 +148,9 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             "moss.jobs",
         ).setMethodCallHandler { call, result ->
+            // A job-scheduling failure must never crash the app
+            // (2.4.1 crash-on-open): report it to Dart instead.
+            try {
             when (call.method) {
                 "schedule" -> {
                     val type = call.argument<String>("type") ?: ""
@@ -196,6 +199,9 @@ class MainActivity : FlutterActivity() {
                     result.success(out)
                 }
                 else -> result.notImplemented()
+            }
+            } catch (t: Throwable) {
+                result.error("moss_jobs_failed", t.message, null)
             }
         }
         // Local notifications only: completion/failure events, no server.
