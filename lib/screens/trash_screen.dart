@@ -54,7 +54,7 @@ class TrashScreen extends StatelessWidget {
               padding: const EdgeInsets.all(12),
               children: [
                 const Text(
-                  'Older Moss copies expire after 30 days. On Android 11 and later, check your device gallery’s trash for new deletions.',
+                  'Restore items or delete them forever; older Moss copies expire after 30 days. On Android 11 and later, check your device gallery’s trash for new deletions.',
                 ),
                 const SizedBox(height: 12),
                 for (final item in gallery.trash)

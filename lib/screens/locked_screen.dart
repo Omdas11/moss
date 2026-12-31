@@ -66,7 +66,20 @@ class _LockedScreenState extends State<LockedScreen>
             ),
         ],
       ),
-      body: !gallery.hasPin
+      body: Column(
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Locked items are hidden from the gallery behind your PIN. '
+                'Unlocking moves them back.',
+              ),
+            ),
+          ),
+          Expanded(
+            child: !gallery.hasPin
           ? _SetPinView(
               onSet: (pin) async {
                 await gallery.setPin(pin);
@@ -211,6 +224,9 @@ class _LockedScreenState extends State<LockedScreen>
                   ),
               ],
             ),
+          ),
+        ],
+      ),
     );
   }
 }

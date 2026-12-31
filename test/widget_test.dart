@@ -10,7 +10,7 @@ import 'package:moss/theme.dart';
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
-  testWidgets('Moss boots with three-tab navigation and permission prompt', (
+  testWidgets('Moss boots with four-tab navigation and permission prompt', (
     tester,
   ) async {
     await tester.pumpWidget(const MossApp());
@@ -18,6 +18,7 @@ void main() {
     // Settings lives in the toolbar.
     expect(find.text('Photos'), findsOneWidget);
     expect(find.text('Albums'), findsOneWidget);
+    expect(find.text('Tools'), findsOneWidget);
     expect(find.text('Search'), findsOneWidget);
     expect(find.byTooltip('Settings'), findsOneWidget);
     // No photo permission in tests -> permission prompt.

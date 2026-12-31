@@ -57,6 +57,55 @@ Future<void> task(BuildContext context, Future<void> Function() action) async {
   }
 }
 
+/// Private camera: the shot goes straight into the locked vault and
+/// never reaches the gallery. Shared by Locked folder and Tools tab.
+Future<void> runPrivateCamera(BuildContext context) async {
+  final g = context.read<GalleryProvider>();
+
+  final devices = await availableCameras();
+  if (!context.mounted) return;
+  final camera = CameraController(
+      devices.first,
+      ResolutionPreset.high,
+      enableAudio: false,
+  );
+  try {
+      await camera.initialize();
+      if (!context.mounted) return;
+      final shot = await showDialog<XFile>(
+        context: context,
+        builder: (c) => Dialog(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(child: CameraPreview(camera)),
+              IconButton(
+                icon: const Icon(Icons.camera),
+                onPressed: () async {
+                  final f = await camera.takePicture();
+                  if (c.mounted) {
+                    Navigator.pop(c, f);
+                  } else {
+                    await File(f.path).delete();
+                  }
+                },
+              ),
+            ],
+          ),
+        ),
+      );
+      if (shot != null) {
+        try {
+          await g.capturePrivate(File(shot.path));
+        } finally {
+          await File(shot.path).delete();
+        }
+      }
+  } finally {
+      await camera.dispose();
+  }
+}
+
 class PrivateTools extends StatefulWidget {
   const PrivateTools({super.key});
   @override
@@ -70,48 +119,7 @@ class _PrivateToolsState extends State<PrivateTools> {
     setState(() => busy = true);
     await task(context, () async {
       if (op == 'camera') {
-        final devices = await availableCameras();
-        if (!mounted) return;
-        final camera = CameraController(
-          devices.first,
-          ResolutionPreset.high,
-          enableAudio: false,
-        );
-        try {
-          await camera.initialize();
-          if (!mounted) return;
-          final shot = await showDialog<XFile>(
-            context: context,
-            builder: (c) => Dialog(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Flexible(child: CameraPreview(camera)),
-                  IconButton(
-                    icon: const Icon(Icons.camera),
-                    onPressed: () async {
-                      final f = await camera.takePicture();
-                      if (c.mounted) {
-                        Navigator.pop(c, f);
-                      } else {
-                        await File(f.path).delete();
-                      }
-                    },
-                  ),
-                ],
-              ),
-            ),
-          );
-          if (shot != null) {
-            try {
-              await g.capturePrivate(File(shot.path));
-            } finally {
-              await File(shot.path).delete();
-            }
-          }
-        } finally {
-          await camera.dispose();
-        }
+        await runPrivateCamera(context);
         return;
       }
       if (op == 'upgrade') {

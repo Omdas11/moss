@@ -400,52 +400,80 @@ class SelectionActionBar extends StatelessWidget {
               child: _Action(
                 icon: Icons.more_horiz,
                 label: 'More',
-                onTap: () => showModalBottomSheet<void>(
-                  context: context,
-                  showDragHandle: true,
-                  builder: (sheet) => SafeArea(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        ListTile(
-                          leading: const Icon(Icons.copy),
-                          title: const Text('Copy'),
-                          onTap: () {
-                            Navigator.pop(sheet);
-                            _copyMove(context, gallery, move: false);
-                          },
-                        ),
-                        ListTile(
-                          leading: const Icon(Icons.favorite_border),
-                          title: const Text('Favourite'),
-                          onTap: () {
-                            Navigator.pop(sheet);
-                            _favouriteSelection(context, gallery);
-                          },
-                        ),
-                        ListTile(
-                          leading: const Icon(Icons.auto_awesome_outlined),
-                          title: const Text('Tools'),
-                          onTap: () {
-                            Navigator.pop(sheet);
-                            tools(context);
-                          },
-                        ),
-                        ListTile(
-                          leading: const Icon(Icons.close),
-                          title: const Text('Clear selection'),
-                          onTap: () {
-                            Navigator.pop(sheet);
-                            gallery.clearSelection();
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+                onTap: () => _showMoreSheet(context, gallery),
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+
+  /// Selection "More" sheet (Phase 3): one level only, grouped
+  /// Organise / Create / Private with icons, showing only actions
+  /// valid for the current selection. The old More > Tools flat
+  /// list is gone.
+  void _showMoreSheet(BuildContext context, GalleryProvider gallery) {
+    final items = gallery.selectedAssets;
+    final tools = selectionTools(items);
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheet) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final group in ['Organise', 'Create', 'Private']) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                  child: Text(
+                    group,
+                    style: Theme.of(sheet).textTheme.titleSmall,
+                  ),
+                ),
+                if (group == 'Organise') ...[
+                  ListTile(
+                    leading: const Icon(Icons.copy),
+                    title: const Text('Copy'),
+                    onTap: () {
+                      Navigator.pop(sheet);
+                      _copyMove(context, gallery, move: false);
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.favorite_border),
+                    title: const Text('Favourite'),
+                    onTap: () {
+                      Navigator.pop(sheet);
+                      _favouriteSelection(context, gallery);
+                    },
+                  ),
+                ],
+                for (final tool in tools.where((t) => t.group == group))
+                  ListTile(
+                    leading: Icon(tool.icon),
+                    title: Text(tool.action),
+                    onTap: () {
+                      Navigator.pop(sheet);
+                      runSelectionTool(context, tool.action, items);
+                    },
+                  ),
+              ],
+              const Divider(),
+              ListTile(
+                leading: const Icon(Icons.close),
+                title: const Text('Clear selection'),
+                onTap: () {
+                  Navigator.pop(sheet);
+                  gallery.clearSelection();
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );

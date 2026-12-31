@@ -2,7 +2,6 @@ import 'profile_screen.dart';
 
 import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
-import 'package:photo_manager_image_provider/photo_manager_image_provider.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/gallery_provider.dart';
@@ -10,6 +9,7 @@ import '../widgets.dart';
 import 'collage_screen.dart';
 import 'duplicates_screen.dart';
 import 'locked_screen.dart';
+import 'tools_screen.dart';
 import 'trash_screen.dart';
 import 'viewer_screen.dart';
 
@@ -56,7 +56,7 @@ class AlbumsScreen extends StatelessWidget {
       (
         Icons.data_usage_rounded,
         'Storage',
-        () => _showStorage(context, gallery),
+        () => showStorageSheet(context),
       ),
     ];
     return Scaffold(
@@ -285,78 +285,6 @@ class AlbumsScreen extends StatelessWidget {
     );
   }
 
-  void _showStorage(BuildContext context, GalleryProvider gallery) {
-    gallery.ensureSizes();
-    showModalBottomSheet(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.7,
-        builder: (ctx, scroll) {
-          return Consumer<GalleryProvider>(
-            builder: (ctx, g, _) {
-              final biggest = g.biggestFiles;
-              return ListView(
-                controller: scroll,
-                padding: const EdgeInsets.all(20),
-                children: [
-                  Text(
-                    'Storage',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 8),
-                  if (g.sizesUnavailable)
-                    TextButton(
-                      onPressed: g.ensureSizes,
-                      child: Text(g.storageSummary),
-                    )
-                  else
-                    Text(g.storageSummary),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'Biggest files first',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 8),
-                  for (final a in biggest)
-                    ListTile(
-                      leading: SizedBox(
-                        width: 48,
-                        height: 48,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: Image(
-                            image: AssetEntityImageProvider(
-                              a,
-                              isOriginal: false,
-                              thumbnailSize: ThumbnailSize.square(120),
-                            ),
-                            fit: BoxFit.cover,
-                          ),
-                        ),
-                      ),
-                      title: Text(a.title ?? 'Photo'),
-                      subtitle: Text(
-                        GalleryProvider.formatBytes(g.sizes[a.id] ?? 0),
-                      ),
-                      onTap: () => pushMoss(
-                        context,
-                        ViewerScreen(
-                          items: biggest,
-                          initialIndex: biggest.indexOf(a),
-                        ),
-                      ),
-                    ),
-                ],
-              );
-            },
-          );
-        },
-      ),
-    );
-  }
 }
 
 /// One device folder: grid / compact grid / list, long-press to select,

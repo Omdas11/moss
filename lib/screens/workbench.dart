@@ -29,44 +29,58 @@ Uint8List cleanPhoto((String, int) source) {
   return img.encodeJpg(rgb, quality: source.$2);
 }
 
-Future<void> tools(BuildContext context) async {
-  final g = context.read<GalleryProvider>();
-  final items = g.selectedAssets;
+/// One selection tool action: label, icon and the group it belongs to
+/// in the selection "More" sheet (Phase 3).
+class SelectionTool {
+  const SelectionTool(this.action, this.icon, this.group);
+  final String action;
+  final IconData icon;
+  final String group;
+}
+
+/// Actions valid for [items], grouped Organise / Create / Private.
+/// Photo-only actions hide when no photo is selected; trim only shows
+/// for a single video.
+List<SelectionTool> selectionTools(List<AssetEntity> items) {
   final photos = items.where((a) => a.type == AssetType.image).toList();
-  final action = await showModalBottomSheet<String>(
-    context: context,
-    showDragHandle: true,
-    builder: (c) => SafeArea(
-      child: ListView(
-        shrinkWrap: true,
-        children: [
-          for (final option in [
-            'Add to album',
-            'Add tag',
-            'Journal entry',
-            'Voice note',
-            if (photos.isNotEmpty) ...[
-              'Safe Show',
-              'Guest grid',
-              'Share clean JPEGs',
-              'Compress photos',
-              'Index text and objects',
-              'Photo book PDF',
-              'Compare best shots',
-              'Places',
-            ],
-            if (items.length == 1 && items.first.type == AssetType.video)
-              'Trim or mute video',
-          ])
-            ListTile(
-              title: Text(option),
-              onTap: () => Navigator.pop(c, option),
-            ),
-        ],
+  return [
+    const SelectionTool('Add to album', Icons.photo_album_outlined, 'Organise'),
+    const SelectionTool('Add tag', Icons.label_outline, 'Organise'),
+    const SelectionTool('Journal entry', Icons.menu_book_outlined, 'Organise'),
+    const SelectionTool('Voice note', Icons.mic_none_outlined, 'Organise'),
+    if (photos.isNotEmpty) ...[
+      const SelectionTool('Places', Icons.place_outlined, 'Organise'),
+      const SelectionTool(
+        'Index text and objects',
+        Icons.document_scanner_outlined,
+        'Organise',
       ),
-    ),
-  );
-  if (action == null || !context.mounted) return;
+      const SelectionTool('Compress photos', Icons.compress, 'Create'),
+      const SelectionTool('Photo book PDF', Icons.picture_as_pdf_outlined, 'Create'),
+      const SelectionTool('Compare best shots', Icons.auto_awesome_outlined, 'Create'),
+      const SelectionTool('Safe Show', Icons.visibility_off_outlined, 'Private'),
+      const SelectionTool('Guest grid', Icons.grid_view_outlined, 'Private'),
+      const SelectionTool(
+        'Share clean JPEGs',
+        Icons.ios_share_outlined,
+        'Private',
+      ),
+    ],
+    if (items.length == 1 && items.first.type == AssetType.video)
+      const SelectionTool('Trim or mute video', Icons.content_cut, 'Create'),
+  ];
+}
+
+/// Runs one selection tool on [items]. Shared by the selection "More"
+/// sheet and the Tools tab picker (Phase 3). Long per-photo jobs show
+/// progress with a working Cancel between photos.
+Future<void> runSelectionTool(
+  BuildContext context,
+  String action,
+  List<AssetEntity> items,
+) async {
+  final g = context.read<GalleryProvider>();
+  final photos = items.where((a) => a.type == AssetType.image).toList();
   await task(context, () async {
     if (action == 'Voice note') {
       const voice = MethodChannel('moss.voice');
@@ -131,7 +145,10 @@ Future<void> tools(BuildContext context) async {
     }
     if (action == 'Compare best shots') {
       final scores = <(AssetEntity, double, int)>[];
+      final progress = _JobProgress(context, 'Comparing best shots', photos.length);
       for (final a in photos) {
+        if (progress.cancelled) break;
+        progress.advance();
         final data = await a.thumbnailDataWithSize(
           const ThumbnailSize(512, 512),
         );
@@ -139,6 +156,7 @@ Future<void> tools(BuildContext context) async {
         final s = await compute(quality, data);
         scores.add((a, s.$1, s.$2));
       }
+      progress.finish();
       scores.sort((a, b) => b.$2.compareTo(a.$2));
       if (!context.mounted || scores.isEmpty) return;
       await showModalBottomSheet<void>(
@@ -247,7 +265,10 @@ Future<void> tools(BuildContext context) async {
     final book = pdf.Document();
     final dir = await (await getTemporaryDirectory()).createTemp('moss-export');
     var i = 0;
+    final progress = _JobProgress(context, action, photos.length);
     for (final a in photos) {
+      if (progress.cancelled) break;
+      progress.advance();
       final f = await a.loadFile();
       if (f == null) continue;
       i++;
@@ -294,7 +315,8 @@ Future<void> tools(BuildContext context) async {
         }
       }
     }
-    if (action == 'Photo book PDF') {
+    progress.finish();
+    if (action == 'Photo book PDF' && i > 0) {
       final file = await File('${dir.path}/Moss.pdf')
           .writeAsBytes(await book.save());
       files.add(XFile(file.path));
@@ -307,6 +329,66 @@ Future<void> tools(BuildContext context) async {
       messenger.showSnackBar(SnackBar(content: Text('Processed $i photos')));
     }
   });
+}
+
+
+/// Progress dialog with Cancel for long per-photo jobs. Cancel takes
+/// effect between photos; work already done (saved copies, index
+/// entries) is kept, and the caller reports how many were processed.
+class _JobProgress {
+  _JobProgress(BuildContext context, this.title, this.total) {
+    if (total > 1 && context.mounted) {
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (c) {
+          _dialog = c;
+          return AlertDialog(
+            title: Text(title),
+            content: ValueListenableBuilder<int>(
+              valueListenable: _done,
+              builder: (_, done, _) => Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  LinearProgressIndicator(
+                    value: total == 0 ? null : done / total,
+                  ),
+                  const SizedBox(height: 8),
+                  Text('$done of $total photos'),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  cancelled = true;
+                  finish();
+                },
+                child: const Text('Cancel'),
+              ),
+            ],
+          );
+        },
+      );
+    }
+  }
+
+  final String title;
+  final int total;
+  final _done = ValueNotifier<int>(0);
+  BuildContext? _dialog;
+  bool cancelled = false;
+  bool _closed = false;
+
+  void advance() => _done.value++;
+
+  void finish() {
+    if (_closed) return;
+    _closed = true;
+    final dialog = _dialog;
+    if (dialog != null && dialog.mounted) Navigator.pop(dialog);
+  }
 }
 
 class Guest extends StatefulWidget {

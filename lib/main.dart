@@ -12,6 +12,7 @@ import 'screens/photos_screen.dart';
 import 'screens/profile_screen.dart';
 import 'widgets.dart';
 import 'screens/search_screen.dart';
+import 'screens/tools_screen.dart';
 import 'services/diagnostics.dart';
 import 'services/thumbnail.dart';
 
@@ -168,7 +169,9 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   }
 
   void _select(int i) {
-    context.read<GalleryProvider>().needCatalog(i != 0);
+    // Albums/Search use the catalog; Tools renders from cached counts
+    // only and must not trigger a full catalog load (Phase 3).
+    context.read<GalleryProvider>().needCatalog(i == 1 || i == 3);
     setState(() => _index = i);
   }
 
@@ -181,18 +184,17 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     final state = context.select<GalleryProvider, (bool, String?)>(
       (g) => (g.timeline != null && !g.catalogReady, g.catalogError),
     );
-    final secondary = state.$1
-        ? _CatalogPlaceholder(
-            title: _index == 2 ? 'Search' : 'Albums',
-            error: state.$2,
-            onRetry: context.read<GalleryProvider>().loadCatalog,
-          )
-        : switch (_index) {
-            1 => AlbumsScreen(onGoToPhotos: _goToPhotos),
-            2 => const SearchScreen(),
-
-            _ => const SizedBox.shrink(),
-          };
+    final secondary = switch (_index) {
+      2 => const ToolsScreen(),
+      1 || 3 when state.$1 => _CatalogPlaceholder(
+        title: _index == 3 ? 'Search' : 'Albums',
+        error: state.$2,
+        onRetry: context.read<GalleryProvider>().loadCatalog,
+      ),
+      1 => AlbumsScreen(onGoToPhotos: _goToPhotos),
+      3 => const SearchScreen(),
+      _ => const SizedBox.shrink(),
+    };
     final selecting = context.select<GalleryProvider, bool>(
       (g) => g.selected.isNotEmpty,
     );
@@ -233,6 +235,11 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                     icon: Icon(Icons.folder_outlined),
                     selectedIcon: Icon(Icons.folder_rounded),
                     label: 'Albums',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.handyman_outlined),
+                    selectedIcon: Icon(Icons.handyman_rounded),
+                    label: 'Tools',
                   ),
                   NavigationDestination(
                     icon: Icon(Icons.search_rounded),
