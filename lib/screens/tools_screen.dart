@@ -288,7 +288,9 @@ class ToolsScreen extends StatelessWidget {
         _ToolCard(
           Icons.document_scanner_outlined,
           'Index text and objects',
-          'Make photo text searchable',
+          g.indexStatus.isEmpty
+              ? 'Make photo text searchable, in batches'
+              : g.indexStatus,
           (c) => _pickAndRun(
             c,
             action: 'Index text and objects',
@@ -307,7 +309,7 @@ class ToolsScreen extends StatelessWidget {
         actions: const [SettingsButton()],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 110),
         children: [
           for (final group in groups) ...[
             Padding(

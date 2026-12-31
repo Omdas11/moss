@@ -53,6 +53,25 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- WorkManager must NOT auto-initialize at process start.
+             2.4.1 crashed on open ("App stop working"): work-runtime
+             2.10 auto-inits via androidx.startup before any app code
+             runs, and its SystemJobScheduler can throw
+             NoSuchMethodError (JobScheduler.forNamespace, Google issue
+             546124537) inside InitializationProvider, killing the
+             process with no chance to recover. Moss initializes
+             WorkManager lazily, guarded, only when a background job
+             is scheduled or cancelled (MossJobWorker.ensureInitialized). -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

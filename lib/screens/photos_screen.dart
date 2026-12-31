@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'meadow.dart';
 import 'profile_screen.dart';
 import '../theme.dart';
 import '../providers/timeline.dart';
+import '../services/jobs.dart';
 import 'paged_grid.dart';
 
 import 'package:flutter/material.dart';
@@ -26,6 +29,10 @@ class _PhotosScreenState extends State<PhotosScreen> {
   GridMetrics? _grid;
   bool _headerVisible = true;
   double _lastOffset = 0;
+  DateTime? _bannerAppliedAt;
+  bool _bannerDismissed = false;
+  String? _bannerSignature;
+  Timer? _bannerTimer;
   @override
   void initState() {
     super.initState();
@@ -50,6 +57,7 @@ class _PhotosScreenState extends State<PhotosScreen> {
   void dispose() {
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
+    _bannerTimer?.cancel();
     super.dispose();
   }
 
@@ -139,6 +147,27 @@ class _PhotosScreenState extends State<PhotosScreen> {
         ? gallery.assets.isEmpty
         : timeline.count == 0;
     final scheme = Theme.of(context).colorScheme;
+    // Home-folder banner shows briefly after the filter is applied
+    // or changed, then collapses; the tune-icon badge remains as the
+    // persistent indicator (2.4.1).
+    final bannerSignature =
+        '${gallery.homeFolderMode.name}:'
+        '${(gallery.selectedHomeFolders.toList()..sort()).join(',')}';
+    if (bannerSignature != _bannerSignature) {
+      _bannerSignature = bannerSignature;
+      _bannerAppliedAt = DateTime.now();
+      _bannerDismissed = false;
+      _bannerTimer?.cancel();
+      _bannerTimer = Timer(const Duration(seconds: 4), () {
+        if (mounted) setState(() {});
+      });
+    }
+    final showBanner = bannerShouldShow(
+      filterActive: gallery.homeFoldersActive,
+      appliedAt: _bannerAppliedAt,
+      now: DateTime.now(),
+      dismissed: _bannerDismissed,
+    );
 
     final selecting = gallery.selected.isNotEmpty;
     final view = gallery.photosView;
@@ -251,27 +280,49 @@ class _PhotosScreenState extends State<PhotosScreen> {
                       ),
                     ),
                   ),
-                if (gallery.homeFoldersActive)
+                if (showBanner)
                   SliverToBoxAdapter(
-                    child: ListTile(
-                      leading: Icon(
-                        Icons.folder_outlined,
-                        color: scheme.primary,
-                      ),
-                      title: Text(gallery.homeFolderLabel),
-                      trailing: Wrap(
-                        spacing: 4,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+                      child: Row(
                         children: [
+                          Icon(Icons.folder_outlined, color: scheme.primary),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              gallery.homeFolderLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
                           TextButton(
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                              ),
+                              minimumSize: const Size(0, 40),
+                            ),
                             onPressed: () =>
                                 showHomeFoldersSheet(context, gallery),
                             child: const Text('Change'),
                           ),
                           TextButton(
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                              ),
+                              minimumSize: const Size(0, 40),
+                            ),
                             onPressed: () => gallery.setHomeFolderMode(
                               HomeFolderMode.all,
                             ),
                             child: const Text('Show all'),
+                          ),
+                          IconButton(
+                            tooltip: 'Hide',
+                            icon: const Icon(Icons.close, size: 18),
+                            onPressed: () =>
+                                setState(() => _bannerDismissed = true),
                           ),
                         ],
                       ),
@@ -304,7 +355,7 @@ class _PhotosScreenState extends State<PhotosScreen> {
                   SliverToBoxAdapter(
                     child: _Memories(
                       gallery,
-                      () => _openMemories(context, gallery),
+                      (i) => _openMemories(context, gallery, i),
                       key: ObjectKey(source),
                     ),
                   ),
@@ -314,8 +365,10 @@ class _PhotosScreenState extends State<PhotosScreen> {
                       child: Text('Nothing matches these filters.'),
                     ),
                   )
-                else
+                else ...[
                   GridReveal(passthrough: PagedGrid(m), lanes: m.lanes),
+                  const SliverToBoxAdapter(child: SizedBox(height: 104)),
+                ],
               ],
             ),
             Positioned.fill(child: GridOverlay(m, _scroll)),
@@ -324,8 +377,8 @@ class _PhotosScreenState extends State<PhotosScreen> {
       );
     }
     return SafeArea(
-      bottom: false,
-      child: Column(
+          bottom: false,
+          child: Column(
         children: [
           AnimatedSize(
             duration: const Duration(milliseconds: 200),
@@ -421,15 +474,16 @@ class _PhotosScreenState extends State<PhotosScreen> {
                     ),
                   ),
           ),
-          Expanded(child: body),
-        ],
-      ),
+            Expanded(child: body),
+          ],
+          ),
     );
   }
 
   Future<void> _openMemories(
     BuildContext context,
     GalleryProvider gallery,
+    int index,
   ) async {
     final items = await gallery.loadMemories();
     if (!context.mounted || items.isEmpty) return;
@@ -437,8 +491,8 @@ class _PhotosScreenState extends State<PhotosScreen> {
       context,
       ViewerScreen(
         items: items,
-        initialIndex: 0,
-        title: 'On this day',
+        initialIndex: index.clamp(0, items.length - 1),
+        title: gallery.memoriesAreNearby ? 'Around this day' : 'On this day',
         slideshow: true,
       ),
     );
@@ -688,53 +742,124 @@ class GridReveal extends StatelessWidget {
   );
 }
 
+/// On this day / Around this day: slim horizontal carousel, only
+/// shown when memories exist. Exact same date in earlier years;
+/// nearby days only when there are no exact matches.
 class _Memories extends StatefulWidget {
   const _Memories(this.gallery, this.open, {super.key});
   final GalleryProvider gallery;
-  final VoidCallback open;
+  final void Function(int index) open;
   @override
   State<_Memories> createState() => _MemoriesState();
 }
 
 class _MemoriesState extends State<_Memories> {
-  late final Future<List<AssetEntity>> _covers = widget.gallery.timeline == null
-      ? Future.value(widget.gallery.memories.take(6).toList())
-      : Timeline.byIds(widget.gallery.timeline!.memoryIds.take(6).toList());
+  late final Future<List<AssetEntity>> _items = widget.gallery
+      .loadMemories()
+      .then((items) => items.take(12).toList());
   @override
   Widget build(BuildContext context) {
     final c = Theme.of(context).colorScheme;
+    final nearby = widget.gallery.memoriesAreNearby;
     return Card(
       margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-      color: c.secondaryContainer,
-      child: Row(
-        children: [
-          SizedBox.square(
-            dimension: 72,
-            child: FutureBuilder<List<AssetEntity>>(
-              future: _covers,
-              builder: (_, s) {
-                final items = s.data ?? [];
-                return PageView.builder(
-                  itemCount: items.length,
-                  itemBuilder: (_, i) => AssetThumb(
-                    asset: items[i],
-                    size: 72,
-                    borderRadius: MossStyle.radius,
-                    onTap: widget.open,
+      color: c.secondaryContainer.withValues(alpha: .85),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.auto_awesome_outlined, size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    nearby ? 'Around this day' : 'On this day',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                );
-              },
+                ),
+                Text(
+                  widget.gallery.memoryCount == 1
+                      ? '1 memory'
+                      : '${widget.gallery.memoryCount} memories',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
             ),
-          ),
-          Expanded(
-            child: ListTile(
-              title: const Text('On this day'),
-              subtitle: Text('${widget.gallery.memoryCount} memories'),
-              trailing: const Icon(Icons.play_circle_outline_rounded),
-              onTap: widget.open,
+            const SizedBox(height: 10),
+            SizedBox(
+              height: 126,
+              child: FutureBuilder<List<AssetEntity>>(
+                future: _items,
+                builder: (_, s) {
+                  final items = s.data ?? [];
+                  if (items.isEmpty) {
+                    return const Center(
+                      child: SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    );
+                  }
+                  return ListView.builder(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: items.length,
+                    itemBuilder: (_, i) {
+                      final a = items[i];
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 10),
+                        child: SizedBox(
+                          width: 92,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              SizedBox.square(
+                                dimension: 82,
+                                child: AssetThumb(
+                                  asset: a,
+                                  size: 82,
+                                  borderRadius: 14,
+                                  onTap: () => widget.open(i),
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                yearsAgoLabel(
+                                  a.createDateTime.year,
+                                  DateTime.now().year,
+                                ),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              Text(
+                                GalleryProvider.formatDate(a.createDateTime),
+                                style: const TextStyle(fontSize: 11),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

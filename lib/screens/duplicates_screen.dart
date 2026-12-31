@@ -3,6 +3,7 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/gallery_provider.dart';
+import '../services/jobs.dart';
 import '../widgets.dart';
 import 'viewer_screen.dart';
 
@@ -20,7 +21,7 @@ class DuplicatesScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Duplicates & similar')),
       body: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 110),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -31,20 +32,44 @@ class DuplicatesScreen extends StatelessWidget {
               'Moss never deletes anything on its own.',
             ),
             const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: gallery.scanning
-                  ? FilledButton.icon(
+            if (gallery.scanning)
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: gallery.pauseScan,
+                      icon: const Icon(Icons.pause_rounded),
+                      label: const Text('Pause'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
                       onPressed: gallery.stopScan,
                       icon: const Icon(Icons.stop),
-                      label: const Text('Stop scan'),
-                    )
-                  : FilledButton.icon(
-                      onPressed: gallery.scanDuplicates,
-                      icon: const Icon(Icons.search),
-                      label: const Text('Scan now'),
+                      label: const Text('Cancel'),
                     ),
-            ),
+                  ),
+                ],
+              )
+            else
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: () => showJobOptionsSheet(
+                    context,
+                    type: MossJobType.duplicates,
+                    runBatch: (batchSize) =>
+                        gallery.scanDuplicates(batchSize: batchSize),
+                  ),
+                  icon: const Icon(Icons.search),
+                  label: Text(
+                    (gallery.duplicateJob?.resumable ?? false)
+                        ? 'Resume scan (batch options)'
+                        : 'Scan in batches',
+                  ),
+                ),
+              ),
             if (gallery.scanning) ...[
               const SizedBox(height: 16),
               LinearProgressIndicator(value: gallery.scanProgress),

@@ -229,7 +229,7 @@ class AlbumsScreen extends StatelessWidget {
               ),
             ),
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 110),
             sliver: SliverGrid.builder(
               gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 2,
@@ -238,7 +238,7 @@ class AlbumsScreen extends StatelessWidget {
                 mainAxisExtent:
                     (MediaQuery.sizeOf(context).width - 44) * .43 +
                     scale * 2.3 +
-                    14,
+                    22,
               ),
               itemCount: folders.length,
               itemBuilder: (_, i) {

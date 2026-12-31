@@ -241,14 +241,17 @@ class MossThemes {
       ),
       colorScheme: scheme,
       textTheme: text,
-      scaffoldBackgroundColor: background,
+      // Transparent: the per-theme Moss background (MossBackdrop) sits
+      // behind every screen; cards/sheets keep opaque surfaces.
+      scaffoldBackgroundColor: Colors.transparent,
       canvasColor: background,
       cardColor: card,
       appBarTheme: AppBarTheme(
         centerTitle: false,
         elevation: 0,
         scrolledUnderElevation: 0,
-        backgroundColor: background,
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
         foregroundColor: scheme.onSurface,
         titleTextStyle: MossStyle.title.copyWith(color: scheme.onSurface),
       ),
@@ -321,3 +324,15 @@ class MossThemes {
     );
   }
 }
+
+
+/// Bundled background artwork per theme id (2.4.1). Original generated
+/// variations; the watermarked reference image was never bundled. Stone is
+/// a desaturated grey-green derivative of the emerald artwork.
+String mossBackgroundAsset(String themeId) => switch (themeId) {
+  'stone' => 'assets/backgrounds/moss-bg-stone.webp',
+  'ocean' => 'assets/backgrounds/moss-bg-ocean.webp',
+  'dusk' => 'assets/backgrounds/moss-bg-dusk.webp',
+  'sand' => 'assets/backgrounds/moss-bg-sand.webp',
+  _ => 'assets/backgrounds/moss-bg-emerald.webp',
+};

@@ -7,9 +7,9 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/gallery_provider.dart';
+import '../services/jobs.dart';
 import '../widgets.dart';
 import 'viewer_screen.dart';
-import 'workbench.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class SearchScreen extends StatefulWidget {
@@ -171,6 +171,43 @@ class _SearchScreenState extends State<SearchScreen> {
               ],
             ),
           ),
+          if (gallery.indexing ||
+              (gallery.indexJob?.resumable ?? false))
+            ListTile(
+              leading: const Icon(Icons.document_scanner_outlined),
+              title: Text(
+                gallery.indexStatus.isEmpty
+                    ? 'Indexing photos'
+                    : gallery.indexStatus,
+              ),
+              subtitle: gallery.indexing
+                  ? LinearProgressIndicator(value: gallery.indexProgress)
+                  : null,
+              trailing: Wrap(
+                spacing: 4,
+                children: [
+                  if (gallery.indexing) ...[
+                    TextButton(
+                      onPressed: gallery.pauseIndex,
+                      child: const Text('Pause'),
+                    ),
+                    TextButton(
+                      onPressed: gallery.stopIndex,
+                      child: const Text('Cancel'),
+                    ),
+                  ] else
+                    TextButton(
+                      onPressed: () => showJobOptionsSheet(
+                        context,
+                        type: MossJobType.photoIndex,
+                        runBatch: (batchSize) =>
+                            gallery.indexPhotos(batchSize: batchSize),
+                      ),
+                      child: const Text('Resume'),
+                    ),
+                ],
+              ),
+            ),
           if (_query.isNotEmpty && !gallery.hasIndexedText)
             ListTile(
               leading: const Icon(Icons.document_scanner_outlined),
@@ -180,12 +217,11 @@ class _SearchScreenState extends State<SearchScreen> {
                 'phone and can be cancelled.',
               ),
               trailing: TextButton(
-                onPressed: () => runSelectionTool(
+                onPressed: () => showJobOptionsSheet(
                   context,
-                  'Index text and objects',
-                  gallery.assets
-                      .where((a) => a.type == AssetType.image)
-                      .toList(),
+                  type: MossJobType.photoIndex,
+                  runBatch: (batchSize) =>
+                      gallery.indexPhotos(batchSize: batchSize),
                 ),
                 child: const Text('Index photos'),
               ),
@@ -194,7 +230,7 @@ class _SearchScreenState extends State<SearchScreen> {
           if (!searching)
             Expanded(
               child: ListView(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 110),
                 children: [
                   if (_recent.isNotEmpty) ...[
                     Text(
@@ -221,26 +257,74 @@ class _SearchScreenState extends State<SearchScreen> {
                       'Browse by month',
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
-                  for (final year in _monthsByYear(gallery).entries) ...[
+                  for (final year
+                      in groupMonthsByYear(
+                        gallery.albumsSummary.months,
+                      ).entries) ...[
                     Padding(
-                      padding: const EdgeInsets.only(top: 16, bottom: 4),
+                      padding: const EdgeInsets.only(top: 20, bottom: 8),
                       child: Text(
                         '${year.key}',
                         style: Theme.of(context).textTheme.titleSmall,
                       ),
                     ),
-                    for (final date in year.value)
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(Icons.calendar_today_outlined),
-                        title: Text(
-                          GalleryProvider.formatMonthYear(date.$1, date.$2),
-                        ),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => _find(
-                          GalleryProvider.formatMonthYear(date.$1, date.$2),
-                        ),
-                      ),
+                    GridView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 3,
+                            mainAxisSpacing: 10,
+                            crossAxisSpacing: 10,
+                            mainAxisExtent: 98,
+                          ),
+                      itemCount: year.value.length,
+                      itemBuilder: (_, i) {
+                        final date = year.value[i].key;
+                        final count = year.value[i].value;
+                        return Card(
+                          margin: EdgeInsets.zero,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(16),
+                            onTap: () => _find(
+                              GalleryProvider.formatMonthYear(
+                                date.$1,
+                                date.$2,
+                              ),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  const Icon(
+                                    Icons.calendar_month_outlined,
+                                    size: 20,
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    GalleryProvider.formatMonthYear(
+                                      date.$1,
+                                      date.$2,
+                                    ).split(' ').first,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  Text(
+                                    '$count items',
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
                   ],
                 ],
               ),
@@ -269,14 +353,6 @@ class _SearchScreenState extends State<SearchScreen> {
         ],
       ),
     );
-  }
-
-  Map<int, List<(int, int)>> _monthsByYear(GalleryProvider gallery) {
-    final years = <int, List<(int, int)>>{};
-    for (final e in gallery.albumsSummary.months) {
-      years.putIfAbsent(e.key.$1, () => []).add(e.key);
-    }
-    return years;
   }
 
   void _find(String hint) {

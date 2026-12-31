@@ -6,8 +6,23 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// Moss version shown in Profile and written into the log.
-const kMossVersion = '2.4.0';
-const kMossBuild = 8;
+const kMossVersion = '2.4.2';
+const kMossBuild = 10;
+
+/// Runs one optional startup step in isolation: a failure is logged
+/// and startup continues to Photos. Optional features (background
+/// result import, notifications, memories, backdrop) must never
+/// stop the app opening (2.4.1 crash-on-open lesson).
+Future<void> guardStartupStep(
+  String name,
+  Future<void> Function() step,
+) async {
+  try {
+    await step();
+  } catch (e) {
+    MossLog().log('init', 'Startup step "$name" failed: $e', level: 'error');
+  }
+}
 
 /// One diagnostic log entry.
 class LogEntry {
@@ -71,7 +86,21 @@ class MossLog {
 
   List<LogEntry> get entries => List.unmodifiable(_entries);
 
+  String? _lastKey;
+  int _suppressed = 0;
+
   void log(String tag, String message, {String level = 'info'}) {
+    // Collapse repeats of the same line (error storms from one broken
+    // asset or a retry loop) into one entry plus a count summary.
+    final key = '$tag|$level|$message';
+    if (key == _lastKey) {
+      _suppressed++;
+      if (_suppressed % 25 != 0) return;
+      message = '$message (repeated $_suppressed times)';
+    } else {
+      _lastKey = key;
+      _suppressed = 0;
+    }
     final entry = LogEntry(
       timestamp: DateTime.now(),
       level: level,

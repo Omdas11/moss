@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../providers/gallery_provider.dart';
 import '../providers/theme_provider.dart';
 import '../services/diagnostics.dart';
+import '../services/vault.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'locked_screen.dart';
@@ -14,6 +15,7 @@ import 'logs_screen.dart';
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key, this.active = true});
   final bool active;
+  static Offset? _modeTapOrigin;
 
   @override
   Widget build(BuildContext context) {
@@ -30,7 +32,7 @@ class ProfileScreen extends StatelessWidget {
         actions: const [ThemeModeButton()],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 110),
         children: [
           heading('Appearance'),
           Wrap(
@@ -41,7 +43,12 @@ class ProfileScreen extends StatelessWidget {
                 _ThemePreviewCard(
                   def: def,
                   selected: themeProvider.themeId == def.id,
-                  onTap: () => themeProvider.setTheme(def.id),
+                  onTap: (origin) => circularThemeReveal(
+                    context,
+                    origin: origin,
+                    color: def.background(Theme.of(context).brightness),
+                    apply: () => themeProvider.setTheme(def.id),
+                  ),
                 ),
             ],
           ),
@@ -51,15 +58,27 @@ class ProfileScreen extends StatelessWidget {
             runSpacing: 6,
             children: [
               for (final mode in MossThemeMode.values)
-                ChoiceChip(
+                Listener(
+                  onPointerDown: (e) => _modeTapOrigin = e.position,
+                  child: ChoiceChip(
                   avatar: Icon(switch (mode) {
                     MossThemeMode.system => Icons.brightness_auto_outlined,
                     MossThemeMode.light => Icons.light_mode_outlined,
                     MossThemeMode.dark => Icons.dark_mode_outlined,
                   }, size: 18),
                   label: Text(mode.label),
-                  selected: themeProvider.mode == mode,
-                  onSelected: (_) => themeProvider.setMode(mode),
+                    selected: themeProvider.mode == mode,
+                    onSelected: (_) => circularThemeReveal(
+                      context,
+                      origin: _modeTapOrigin ??
+                          Offset(
+                            MediaQuery.sizeOf(context).width / 2,
+                            MediaQuery.sizeOf(context).height / 2,
+                          ),
+                      color: Theme.of(context).colorScheme.surface,
+                      apply: () => themeProvider.setMode(mode),
+                    ),
+                  ),
                 ),
             ],
           ),
@@ -69,6 +88,15 @@ class ProfileScreen extends StatelessWidget {
             subtitle: const Text('True black background in Dark mode'),
             value: themeProvider.pureBlack,
             onChanged: themeProvider.setPureBlack,
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Moss background'),
+            subtitle: const Text(
+              'Theme artwork behind all screens (never in the viewer)',
+            ),
+            value: themeProvider.mossBackground,
+            onChanged: themeProvider.setMossBackground,
           ),
           heading('Library'),
           Card(
@@ -81,19 +109,32 @@ class ProfileScreen extends StatelessWidget {
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => showHomeFoldersSheet(context, gallery),
                 ),
-                ListTile(
-                  leading: const Icon(Icons.grid_view_rounded),
-                  title: const Text('Grid size'),
-                  subtitle: Text('${gallery.columns} columns'),
-                  trailing: Wrap(
-                    spacing: 4,
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                  child: Row(
                     children: [
-                      for (final n in [3, 4, 5, 7])
+                      const Icon(Icons.grid_view_rounded),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Grid size'),
+                            Text(
+                              '${gallery.columns} columns',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                      for (final n in [3, 4, 5, 7]) ...[
                         ChoiceChip(
                           label: Text('$n'),
                           selected: gallery.columns == n,
                           onSelected: (_) => gallery.setColumns(n),
                         ),
+                        if (n != 7) const SizedBox(width: 4),
+                      ],
                     ],
                   ),
                 ),
@@ -145,6 +186,53 @@ class ProfileScreen extends StatelessWidget {
                   onChanged: gallery.hasPin ? gallery.setAppLock : null,
                 ),
                 SwitchListTile(
+                  title: const Text('App lock with Android'),
+                  subtitle: const Text(
+                    'Require fingerprint, face or device PIN when Moss '
+                    'opens. Separate from the locked-folder PIN.',
+                  ),
+                  value: gallery.androidAppLock,
+                  onChanged: (v) async {
+                    if (v && !await Vault.deviceLockAvailable()) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Set a device PIN, pattern or password in '
+                              'Android Settings first, then enable this.',
+                            ),
+                          ),
+                        );
+                      }
+                      return;
+                    }
+                    await gallery.setAndroidAppLock(v);
+                  },
+                ),
+                if (gallery.androidAppLock)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    child: Row(
+                      children: [
+                        const Expanded(child: Text('Lock after')),
+                        for (final (label, minutes) in [
+                          ('Immediately', 0),
+                          ('1 min', 1),
+                          ('5 min', 5),
+                        ]) ...[
+                          ChoiceChip(
+                            label: Text(label),
+                            selected:
+                                gallery.appLockTimeoutMinutes == minutes,
+                            onSelected: (_) =>
+                                gallery.setAppLockTimeout(minutes),
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                      ],
+                    ),
+                  ),
+                SwitchListTile(
                   title: const Text('Device unlock'),
                   subtitle: const Text(
                     'Allow fingerprint or face unlock for the locked folder',
@@ -162,13 +250,34 @@ class ProfileScreen extends StatelessWidget {
               ],
             ),
           ),
+          heading('Notifications'),
+          Card(
+            child: SwitchListTile(
+              title: const Text('Job and export notifications'),
+              subtitle: const Text(
+                'Local notifications only: finished scans, indexing, '
+                'exports and library problems. No server, nothing '
+                'leaves the phone.',
+              ),
+              value: gallery.notificationsEnabled,
+              onChanged: gallery.setNotificationsEnabled,
+            ),
+          ),
           heading('About'),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(20),
               child: Row(
                 children: [
-                  const MossLogo(size: 64),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(16),
+                    child: Image.asset(
+                      'assets/logo.png',
+                      width: 64,
+                      height: 64,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
                   const SizedBox(width: 16),
                   const Expanded(
                     child: Column(
@@ -232,7 +341,7 @@ class _ThemePreviewCard extends StatelessWidget {
 
   final MossThemeDef def;
   final bool selected;
-  final VoidCallback onTap;
+  final void Function(Offset origin) onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -257,7 +366,8 @@ class _ThemePreviewCard extends StatelessWidget {
       selected: selected,
       label: '${def.name} theme',
       child: InkWell(
-        onTap: onTap,
+        onTapDown: (d) => onTap(d.globalPosition),
+        onTap: () {},
         borderRadius: BorderRadius.circular(MossStyle.radiusCard),
         child: Container(
           width: 104,
@@ -273,18 +383,21 @@ class _ThemePreviewCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(MossStyle.radiusGrid),
-                child: GridView.count(
-                  crossAxisCount: 3,
-                  mainAxisSpacing: 2,
-                  crossAxisSpacing: 2,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  children: [
-                    for (final tile in tiles) ColoredBox(color: tile),
-                  ],
-                ),
+              GridView.count(
+                crossAxisCount: 3,
+                mainAxisSpacing: 3,
+                crossAxisSpacing: 3,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                children: [
+                  for (final tile in tiles)
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: tile,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                ],
               ),
               const SizedBox(height: MossStyle.space8),
               Row(

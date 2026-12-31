@@ -29,6 +29,18 @@ class MossNotifications {
 
   bool _permissionAsked = false;
 
+  /// User toggle (Settings > Notifications). When off, nothing is
+  /// shown and permission is never requested. Default on preserves
+  /// the pre-2.4.1 behaviour until the saved preference loads.
+  bool enabled = true;
+
+  /// Ask for POST_NOTIFICATIONS now. Called only when the user turns
+  /// the toggle on or schedules a background job.
+  Future<bool> requestPermission() async {
+    _permissionAsked = false;
+    return _ensurePermission();
+  }
+
   /// Asks for notification permission the first time a notification is
   /// actually needed. Returns false when notifications cannot be shown.
   Future<bool> _ensurePermission() async {
@@ -50,6 +62,7 @@ class MossNotifications {
     required String body,
   }) async {
     try {
+      if (!enabled) return;
       final ok = await _ensurePermission();
       if (!ok) return;
       await _channel.invokeMethod('showNotification', {
@@ -83,4 +96,12 @@ class MossNotifications {
         title: "Moss couldn't load your photos",
         body: detail,
       );
+}
+
+extension MossJobNotifications on MossNotifications {
+  Future<void> showJobComplete(String title, String body) =>
+      _show(id: 4, title: title, body: body);
+
+  Future<void> showJobFailed(String title, String body) =>
+      _show(id: 5, title: title, body: body);
 }

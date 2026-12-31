@@ -52,6 +52,9 @@ class MossTools(private val host: Activity, engine: FlutterEngine) {
                 if(call.arguments==true) host.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 else host.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 result.success(null)
+            } else if(call.method=="deviceLockAvailable"){
+                val km = host.getSystemService(android.app.KeyguardManager::class.java)
+                result.success(km?.isDeviceSecure == true)
             } else if(call.method=="auth"){
                 if(Build.VERSION.SDK_INT<29) result.success(false)
                 else BiometricPrompt.Builder(host).setTitle("Unlock Moss")

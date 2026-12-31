@@ -50,8 +50,12 @@ void main() {
     for (final def in MossThemes.all) {
       for (final brightness in Brightness.values) {
         final theme = MossThemes.themeFor(def, brightness: brightness);
-        final bg = theme.scaffoldBackgroundColor;
-        expect(bg, def.background(brightness), reason: def.id);
+        // Scaffold is transparent: per-theme artwork + scrim sits behind
+        // every screen (2.4.1). Contrast is checked against the theme
+        // background token the scrim is built from.
+        expect(theme.scaffoldBackgroundColor, Colors.transparent);
+        final bg = def.background(brightness);
+        expect(theme.colorScheme.surface, bg, reason: def.id);
         expect(
           MossThemes.contrastRatio(theme.colorScheme.onSurface, bg),
           greaterThanOrEqualTo(4.5),
@@ -76,12 +80,12 @@ void main() {
     final def = MossThemes.all.first;
     final light = MossThemes.themeFor(def,
         brightness: Brightness.light, pureBlack: true);
-    expect(light.scaffoldBackgroundColor, def.lightBackground);
+    expect(light.colorScheme.surface, def.lightBackground);
     final dark = MossThemes.themeFor(def,
         brightness: Brightness.dark, pureBlack: true);
-    expect(dark.scaffoldBackgroundColor, Colors.black);
+    expect(dark.colorScheme.surface, Colors.black);
     final darkPlain = MossThemes.themeFor(def, brightness: Brightness.dark);
-    expect(darkPlain.scaffoldBackgroundColor, def.darkBackground);
+    expect(darkPlain.colorScheme.surface, def.darkBackground);
   });
 
   test('viewer background is always black', () {

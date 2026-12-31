@@ -16,14 +16,17 @@ class ThemeProvider extends ChangeNotifier {
   static const _modeKey = 'moss_theme_mode';
   static const _themeKey = 'moss_theme_id';
   static const _pureBlackKey = 'moss_pure_black';
+  static const _backgroundKey = 'moss_background';
 
   MossThemeMode _mode = MossThemeMode.system;
   String _themeId = MossThemes.all.first.id;
   bool _pureBlack = false;
+  bool _mossBackground = true;
 
   MossThemeMode get mode => _mode;
   String get themeId => _themeId;
   bool get pureBlack => _pureBlack;
+  bool get mossBackground => _mossBackground;
   MossThemeDef get themeDef => MossThemes.byId(_themeId);
 
   ThemeData resolve(Brightness platform) {
@@ -45,6 +48,7 @@ class ThemeProvider extends ChangeNotifier {
     final rawMode = prefs.getString(_modeKey) ??
         prefs.getString('moss_theme'); // v1.0 key — migrate once
     _pureBlack = prefs.getBool(_pureBlackKey) ?? false;
+    _mossBackground = prefs.getBool(_backgroundKey) ?? true;
     if (rawMode == 'amoled') {
       // Earlier versions had AMOLED as a fourth mode; it is now the
       // Pure black switch under Dark.
@@ -81,6 +85,13 @@ class ThemeProvider extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_pureBlackKey, value);
+  }
+
+  Future<void> setMossBackground(bool value) async {
+    _mossBackground = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_backgroundKey, value);
   }
 
   Future<void> setTheme(String id) async {
