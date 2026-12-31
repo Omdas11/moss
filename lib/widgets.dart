@@ -4,7 +4,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
-import 'package:photo_manager_image_provider/photo_manager_image_provider.dart';
+
+import 'services/thumbnail.dart';
 
 import 'package:provider/provider.dart';
 
@@ -121,7 +122,7 @@ class _MossLogoPainter extends CustomPainter {
 
 /// A grid thumbnail. No per-photo share button (removed in v1.1): sharing
 /// lives in multi-select and the viewer's overflow menu only.
-/// Thumbnails fade in on load; the selection checkmark animates.
+/// Decoded tiles paint immediately. Selection checkmarks animate.
 class AssetThumb extends StatelessWidget {
   const AssetThumb({
     super.key,
@@ -154,24 +155,21 @@ class AssetThumb extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             Container(color: scheme.surfaceContainerHighest),
-            Image(
-              image: AssetEntityImageProvider(
-                asset,
-                isOriginal: false,
-                thumbnailSize: ThumbnailSize.square(300),
-              ),
-              fit: BoxFit.cover,
-              frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-                if (wasSynchronouslyLoaded) return child;
-                return AnimatedOpacity(
-                  opacity: frame == null ? 0 : 1,
-                  duration: const Duration(milliseconds: 250),
-                  child: child,
-                );
-              },
-              errorBuilder: (context, error, stackTrace) => Container(
-                color: scheme.surfaceContainerHighest,
-                child: const Icon(Icons.broken_image),
+            LayoutBuilder(
+              builder: (context, constraints) => Image(
+                image: GridThumbnail(
+                  asset,
+                  thumbnailBucket(
+                    constraints.maxWidth *
+                        MediaQuery.devicePixelRatioOf(context),
+                  ),
+                ),
+                fit: BoxFit.cover,
+                frameBuilder: _thumbnailFrame,
+                errorBuilder: (context, error, stackTrace) => Container(
+                  color: scheme.surfaceContainerHighest,
+                  child: const Icon(Icons.broken_image),
+                ),
               ),
             ),
             if (asset.type == AssetType.video)
@@ -283,9 +281,10 @@ class AssetListRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final gallery = context.watch<GalleryProvider>();
     final scheme = Theme.of(context).colorScheme;
-    final size = gallery.sizes[asset.id];
+    final size = context.select<GalleryProvider, int?>(
+      (g) => g.sizes[asset.id],
+    );
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: ListTile(
@@ -298,10 +297,10 @@ class AssetListRow extends StatelessWidget {
             width: 56,
             height: 56,
             child: Image(
-              image: AssetEntityImageProvider(
+              frameBuilder: _thumbnailFrame,
+              image: GridThumbnail(
                 asset,
-                isOriginal: false,
-                thumbnailSize: ThumbnailSize.square(160),
+                thumbnailBucket(56 * MediaQuery.devicePixelRatioOf(context)),
               ),
               fit: BoxFit.cover,
               errorBuilder: (context, error, stackTrace) => Container(
@@ -417,6 +416,16 @@ class SelectionActionBar extends StatelessWidget {
     GalleryProvider gallery, {
     required bool move,
   }) async {
+    try {
+      await gallery.loadDestinations();
+    } on Exception {
+      if (context.mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Unable to read destination folders.')),
+        );
+      return;
+    }
+    if (!context.mounted) return;
     final dest = await showDestinationPicker(context, gallery);
     if (dest == null || !context.mounted) return;
     final items = gallery.selectedAssets;
@@ -671,4 +680,31 @@ class StatCard extends StatelessWidget {
       ),
     );
   }
+}
+
+Widget _thumbnailFrame(
+  BuildContext context,
+  Widget child,
+  int? frame,
+  bool sync,
+) {
+  if (frame == null) return child;
+  final gallery = context.read<GalleryProvider>();
+  if (gallery.timingThumbnail) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!gallery.timingThumbnail ||
+          !context.mounted ||
+          !TickerMode.of(context))
+        return;
+      final box = context.findRenderObject();
+      if (box is RenderBox &&
+          box.hasSize &&
+          (box.localToGlobal(Offset.zero) & box.size).overlaps(
+            Offset.zero & MediaQuery.sizeOf(context),
+          )) {
+        gallery.thumbnailPainted();
+      }
+    });
+  }
+  return child;
 }

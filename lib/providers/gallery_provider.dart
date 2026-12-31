@@ -1,3 +1,5 @@
+import 'timeline.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -159,6 +161,16 @@ class LockedItem {
   final int dateTakenMs;
 }
 
+class GallerySettings {
+  MossView photos = MossView.grid, folders = MossView.grid;
+  int columns = 3;
+}
+
+class GallerySelection {
+  final ids = <String>{};
+  final pinned = <String, AssetEntity>{};
+}
+
 class GalleryProvider extends ChangeNotifier {
   bool ready = false, appLock = false;
   Future<void> setAppLock(bool v) async {
@@ -229,8 +241,11 @@ class GalleryProvider extends ChangeNotifier {
   bool loadingMore = false;
 
   // ----- view options (persisted per view) -----
-  MossView photosView = MossView.grid;
-  MossView folderView = MossView.grid;
+  final settings = GallerySettings();
+  MossView get photosView => settings.photos;
+  set photosView(MossView v) => settings.photos = v;
+  MossView get folderView => settings.folders;
+  set folderView(MossView v) => settings.folders = v;
 
   List<AssetEntity> assets = [];
   List<AssetPathEntity> albums = [];
@@ -272,9 +287,11 @@ class GalleryProvider extends ChangeNotifier {
   bool get freeSpaceChecked => _freeSpaceChecked;
 
   // ----- multi-select -----
-  final Set<String> selected = {};
+  final selection = GallerySelection();
+  Set<String> get selected => selection.ids;
 
-  int columns = 3;
+  int get columns => settings.columns;
+  set columns(int value) => settings.columns = value;
 
   // ----- derived -----
   bool get isScreenshotAsset => assets.any((a) => _isScreenshot(a));
@@ -341,6 +358,21 @@ class GalleryProvider extends ChangeNotifier {
     return sorted;
   }
 
+  int get memoryCount => timeline?.memoryIds.length ?? memories.length;
+  Future<List<AssetEntity>> loadMemories() async {
+    final ids = timeline?.memoryIds;
+    if (ids == null) return memories;
+    final result = <AssetEntity>[];
+    for (var i = 0; i < ids.length; i += pageLength) {
+      result.addAll(
+        await Timeline.byIds(
+          ids.sublist(i, math.min(i + pageLength, ids.length)),
+        ),
+      );
+    }
+    return result;
+  }
+
   /// Photos taken today (same month + day) in past years.
   List<AssetEntity> get memories {
     final now = DateTime.now();
@@ -357,6 +389,8 @@ class GalleryProvider extends ChangeNotifier {
 
   /// Months present in the library, newest first, as (year, month).
   List<(int, int)> get availableMonths {
+    if (timeline != null && timeline!.months.isNotEmpty)
+      return timeline!.months;
     final set = <(int, int)>{};
     for (final a in assets) {
       set.add((a.createDateTime.year, a.createDateTime.month));
@@ -506,10 +540,6 @@ class GalleryProvider extends ChangeNotifier {
     }
   }
 
-  /// Fast first load: the first page (~100 assets) is shown immediately;
-  /// the remaining pages load in the background without blocking the UI.
-  /// Never blocks first paint on the full scan, the sizes scan or the
-  /// hash scan.
   int _loadGen = 0;
 
   /// Loads the library with a 30-second watchdog: if the first page has
@@ -519,12 +549,9 @@ class GalleryProvider extends ChangeNotifier {
   /// the error when the first page does arrive.
   Future<void> loadLibrary() async {
     _loadGen++;
-    sizes.clear();
     _sizing = null;
-    sizesComplete = false;
-    sizesUnavailable = false;
     final gen = _loadGen;
-    loading = true;
+    loading = timeline == null;
     error = null;
     loadProgress = 0;
     notifyListeners();
@@ -554,85 +581,162 @@ class GalleryProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> _loadLibraryInner(int gen) async {
-    final paths = await PhotoManager.getAssetPathList(
-      type: RequestType.all,
-      onlyAll: false,
-    );
-    if (gen != _loadGen) return;
-    albums = paths;
-    loadingMore = false;
-    if (paths.isEmpty) {
-      assets = [];
-      loading = false;
-      loadProgress = 1;
-      notifyListeners();
-      return;
-    }
-    final all = albums.firstWhere((p) => p.isAll, orElse: () => albums.first);
-    final count = await all.assetCountAsync;
-    const firstPageSize = 100;
-    final first = await all.getAssetListPaged(page: 0, size: firstPageSize);
-    if (gen != _loadGen) return;
-    assets = List.of(first);
-    if (sort == SortMode.sizeLarge || minSizeBytes != null) {
-      unawaited(ensureSizes());
-    }
-    error = null; // a late success after a timeout clears the error
-    loadProgress = count == 0 ? 1 : first.length / count;
-    loading = false;
-    _purgeExpiredTrash();
+  Timeline? timeline;
+  Stopwatch? _firstThumbnail;
+  bool get timingThumbnail => _firstThumbnail?.isRunning ?? false;
+  void thumbnailPainted() {
+    if (!timingThumbnail) return;
+    _firstThumbnail!.stop();
     MossLog().log(
-      'library',
-      'First page loaded: ${first.length} of $count assets',
+      'performance',
+      'First Photos thumbnail after permission: ${_firstThumbnail!.elapsedMilliseconds} ms',
     );
+  }
+
+  bool _listening = false;
+  Timer? _changeTimer;
+  bool _closed = false;
+  bool _catalogWanted = false;
+  bool catalogReady = false;
+  String? catalogError;
+  int _catalogGen = 0;
+
+  Future<void> _loadLibraryInner(int gen) async {
+    final previous = timeline;
+    _firstThumbnail ??= (Stopwatch()..start());
+    final next = await Timeline.query(
+      prime: previous == null,
+      sort: sort.name,
+      chip: chip.name,
+      year: filterYear,
+      month: filterMonth,
+      day: filterDay,
+      minBytes: minSizeBytes,
+      only: switch (chip) {
+        MossFilter.favourites => favourites.toList(),
+        MossFilter.duplicates => duplicateIds.toList(),
+        _ => null,
+      },
+    );
+    if (gen != _loadGen || _closed) return;
+    if (previous != null && !_queryChanged) next.reuse(previous);
+    final changed =
+        previous == null ||
+        previous.count != next.count ||
+        !listEquals(previous.hashes, next.hashes) ||
+        !mapEquals(previous.days, next.days) ||
+        !listEquals(previous.memoryIds, next.memoryIds);
+    if (changed || _queryChanged) timeline = next;
+    _queryChanged = false;
+    loading = false;
+    loadProgress = 1;
+    error = null;
+    if (changed) {
+      sizes.clear();
+      sizesComplete = false;
+      sizesUnavailable = false;
+      _purgeExpiredTrash();
+    }
+    if (_catalogWanted && (changed || !catalogReady)) unawaited(loadCatalog());
     notifyListeners();
-    if (first.length < count) {
-      // Background: remaining pages, one page at a time.
-      unawaited(_loadRemainingPages(all, count, first.length, gen));
-    } else {
-      loadProgress = 1;
-      MossLog().log('library', 'Load finished: $count assets');
-      notifyListeners();
+    if (!_listening) {
+      _listening = true;
+      PhotoManager.addChangeCallback(_mediaChange);
+      try {
+        await PhotoManager.startChangeNotify();
+      } catch (_) {
+        PhotoManager.removeChangeCallback(_mediaChange);
+        _listening = false;
+      }
     }
   }
 
-  Future<void> _loadRemainingPages(
-    AssetPathEntity all,
-    int count,
-    int alreadyLoaded,
-    int gen,
-  ) async {
-    loadingMore = true;
-    try {
-      // Contiguous background load, 100 items per page (page 0 is the
-      // first page already on screen).
-      var loaded = alreadyLoaded;
-      var page = 1;
-      while (loaded < count) {
-        if (gen != _loadGen) return; // a fresh load started — stop
-        final chunk = await all.getAssetListPaged(page: page, size: 100);
-        if (gen != _loadGen) return;
-        if (chunk.isEmpty) break;
-        assets.addAll(chunk);
-        loaded += chunk.length;
-        page++;
-        loadProgress = loaded / count;
-        notifyListeners();
-      }
-      loadProgress = 1;
-    } catch (_) {
-      // Background load failing must not blank the first page.
-    } finally {
-      if (gen == _loadGen) {
-        loadingMore = false;
-        MossLog().log(
-          'library',
-          'Background load finished: ${assets.length} assets',
+  bool _queryChanged = false;
+  void _updateQuery() {
+    if (timeline == null && !loading) {
+      notifyListeners();
+      return;
+    }
+    _queryChanged = true;
+    unawaited(loadLibrary());
+  }
+
+  void _mediaChange(MethodCall call) => scheduleRefresh();
+  void scheduleRefresh() {
+    _changeTimer?.cancel();
+    _changeTimer = Timer(const Duration(milliseconds: 350), () async {
+      try {
+        final p = await PhotoManager.getPermissionState(
+          requestOption: const PermissionRequestOption(),
         );
+        if (_closed) return;
+        _permission = p;
+        if (hasPermission) {
+          await loadLibrary();
+        } else {
+          _loadGen++;
+          _catalogGen++;
+          timeline = null;
+          assets = [];
+          catalogReady = false;
+          _pinned.clear();
+          selected.clear();
+          loadingMore = false;
+          notifyListeners();
+        }
+      } catch (_) {
+        if (!_closed && hasPermission) await loadLibrary();
+      }
+    });
+  }
+
+  void needCatalog(bool value) {
+    _catalogWanted = value;
+    if (!value) {
+      if (timeline != null) {
+        _catalogGen++;
+        catalogReady = false;
+        assets = [];
+        catalogError = null;
+        loadingMore = false;
+      }
+      return;
+    }
+    if (timeline != null && !catalogReady && !loadingMore)
+      unawaited(loadCatalog());
+  }
+
+  Future<void> loadCatalog() async {
+    final gen = ++_catalogGen;
+    loadingMore = true;
+    catalogError = null;
+    try {
+      final token = RootIsolateToken.instance!;
+      final records = await compute(_catalog, token);
+      if (gen != _catalogGen) return;
+      assets = records;
+      catalogReady = true;
+    } catch (e) {
+      if (gen == _catalogGen) catalogError = 'Could not read the library.';
+    } finally {
+      if (gen == _catalogGen) {
+        loadingMore = false;
         notifyListeners();
       }
     }
+  }
+
+  @override
+  void dispose() {
+    _closed = true;
+    _loadGen++;
+    _catalogGen++;
+    _changeTimer?.cancel();
+    if (_listening) {
+      PhotoManager.removeChangeCallback(_mediaChange);
+      unawaited(PhotoManager.stopChangeNotify());
+    }
+    super.dispose();
   }
 
   Future<void> refresh() => loadLibrary();
@@ -735,7 +839,10 @@ class GalleryProvider extends ChangeNotifier {
       favourites.add(id);
     }
     await _saveFavourites();
-    notifyListeners();
+    if (chip == MossFilter.favourites)
+      _updateQuery();
+    else
+      notifyListeners();
   }
 
   bool isFavourite(String id) => favourites.contains(id);
@@ -775,7 +882,16 @@ class GalleryProvider extends ChangeNotifier {
   // ----- copy / move between folders -----
 
   /// All folder names present in the library, most items first.
+  Map<String, String> _destinations = {};
+  Future<void> loadDestinations() async {
+    if (timeline == null || catalogReady) return;
+    _destinations =
+        await _storageChannel.invokeMapMethod<String, String>('folders') ?? {};
+  }
+
   List<String> get folderNames {
+    if (!catalogReady && _destinations.isNotEmpty)
+      return _destinations.keys.toList();
     final counts = <String, int>{};
     for (final a in assets) {
       final f = folderOf(a);
@@ -789,6 +905,8 @@ class GalleryProvider extends ChangeNotifier {
   /// The MediaStore relative path (e.g. "DCIM/Camera/") of a folder,
   /// taken from an asset that lives in it. Null when no asset is in it.
   String? relativePathOfFolder(String folder) {
+    if (!catalogReady && _destinations.containsKey(folder))
+      return _destinations[folder];
     for (final a in assets) {
       if (folderOf(a) == folder) {
         final p = a.relativePath;
@@ -869,6 +987,7 @@ class GalleryProvider extends ChangeNotifier {
       assets.removeWhere((x) => x.id == a.id);
       favourites.remove(a.id);
       selected.remove(a.id);
+      _pinned.remove(a.id);
     }
     await _saveFavourites();
     notifyListeners();
@@ -1057,6 +1176,9 @@ class GalleryProvider extends ChangeNotifier {
   }
 
   AssetEntity? byId(String id) {
+    for (final a in timeline?.resident ?? const <AssetEntity>[]) {
+      if (a.id == id) return a;
+    }
     for (final a in assets) {
       if (a.id == id) return a;
     }
@@ -1120,6 +1242,7 @@ class GalleryProvider extends ChangeNotifier {
     assets.removeWhere((a) => a.id == asset.id);
     favourites.remove(asset.id);
     selected.remove(asset.id);
+    _pinned.remove(asset.id);
     await _saveFavourites();
     notifyListeners();
     return true;
@@ -1129,6 +1252,7 @@ class GalleryProvider extends ChangeNotifier {
     for (final a in items) {
       await moveToTrash(a);
     }
+    _pinned.clear();
     selected.clear();
     notifyListeners();
   }
@@ -1148,6 +1272,7 @@ class GalleryProvider extends ChangeNotifier {
       assets.removeWhere((x) => x.id == a.id);
       favourites.remove(a.id);
       selected.remove(a.id);
+      _pinned.remove(a.id);
     }
     notifyListeners();
     return count;
@@ -1281,6 +1406,7 @@ class GalleryProvider extends ChangeNotifier {
     assets.removeWhere((a) => a.id == asset.id);
     favourites.remove(asset.id);
     selected.remove(asset.id);
+    _pinned.remove(asset.id);
     await _saveFavourites();
     notifyListeners();
     return true;
@@ -1407,22 +1533,22 @@ class GalleryProvider extends ChangeNotifier {
 
   void setSort(SortMode s) {
     sort = s;
-    notifyListeners();
-    if (s == SortMode.sizeLarge) {
+    _updateQuery();
+    if (timeline == null && s == SortMode.sizeLarge) {
       unawaited(ensureSizes());
     }
   }
 
   void setChip(MossFilter c) {
     chip = c;
-    notifyListeners();
+    _updateQuery();
   }
 
   void setMonthFilter(int? year, int? month) {
     filterYear = year;
     filterMonth = month;
     filterDay = null;
-    notifyListeners();
+    _updateQuery();
   }
 
   void setDayFilter(DateTime? day) {
@@ -1435,13 +1561,13 @@ class GalleryProvider extends ChangeNotifier {
       filterMonth = day.month;
       filterDay = day.day;
     }
-    notifyListeners();
+    _updateQuery();
   }
 
   void setMinSize(int? bytes) {
     minSizeBytes = bytes;
-    notifyListeners();
-    if (bytes != null) unawaited(ensureSizes());
+    _updateQuery();
+    if (timeline == null && bytes != null) unawaited(ensureSizes());
   }
 
   void clearFilters() {
@@ -1450,7 +1576,7 @@ class GalleryProvider extends ChangeNotifier {
     filterDay = null;
     minSizeBytes = null;
     chip = MossFilter.all;
-    notifyListeners();
+    _updateQuery();
   }
 
   bool get hasActiveFilters =>
@@ -1479,22 +1605,29 @@ class GalleryProvider extends ChangeNotifier {
     await prefs.setString('moss_folder_view', v.name);
   }
 
-  void toggleSelect(String id) {
+  Map<String, AssetEntity> get _pinned => selection.pinned;
+  void toggleSelect(String id, [AssetEntity? item]) {
     if (selected.contains(id)) {
       selected.remove(id);
+      _pinned.remove(id);
     } else {
       selected.add(id);
+      final entity = item ?? byId(id);
+      if (entity != null) _pinned[id] = entity;
     }
     notifyListeners();
   }
 
   void clearSelection() {
+    _pinned.clear();
     selected.clear();
     notifyListeners();
   }
 
-  List<AssetEntity> get selectedAssets =>
-      assets.where((a) => selected.contains(a.id)).toList();
+  List<AssetEntity> get selectedAssets => [
+    for (final id in selected)
+      if ((_pinned[id] ?? byId(id)) case final a?) a,
+  ];
 
   /// Search by name, folder, type word, or date ("2026-10", "Oct 2026").
   List<AssetEntity> search(String query) {
@@ -1626,4 +1759,21 @@ class _ScanEntry {
   final AssetEntity asset;
   final int size;
   final String dims;
+}
+
+// Secondary tools request their catalog explicitly. Decode platform responses
+// in a worker and release the catalog when returning to the paged timeline.
+Future<List<AssetEntity>> _catalog(RootIsolateToken token) async {
+  BackgroundIsolateBinaryMessenger.ensureInitialized(token);
+  final count = await PhotoManager.getAssetCount();
+  final result = <AssetEntity>[];
+  for (int i = 0; i < count; i += 512) {
+    result.addAll(
+      await PhotoManager.getAssetListRange(
+        start: i,
+        end: math.min(i + 512, count),
+      ),
+    );
+  }
+  return result;
 }

@@ -1,3 +1,5 @@
+import '../providers/timeline.dart';
+
 import 'dart:async';
 import 'dart:io';
 
@@ -17,12 +19,14 @@ class ViewerScreen extends StatefulWidget {
     required this.items,
     required this.initialIndex,
     this.title,
+    this.timeline,
     this.slideshow = false,
   });
 
   final List<AssetEntity> items;
   final int initialIndex;
   final String? title;
+  final Timeline? timeline;
   final bool slideshow;
 
   @override
@@ -71,7 +75,29 @@ class _ViewerScreenState extends State<ViewerScreen> {
     setState(() {});
   }
 
-  AssetEntity get _current => widget.items[_index];
+  bool _awaitingPage = false;
+  AssetEntity? _paged;
+  AssetEntity get _current => widget.timeline == null
+      ? widget.items[_index]
+      : _paged ?? widget.items.first;
+  Future<void> _changed(int i) async {
+    _index = i;
+    if (widget.timeline == null) {
+      setState(() {});
+      return;
+    }
+    setState(() => _awaitingPage = true);
+    try {
+      final page = await widget.timeline!.page(i);
+      if (mounted && _index == i && page.isNotEmpty)
+        setState(() {
+          _paged = page[i % pageLength];
+          _awaitingPage = false;
+        });
+    } catch (_) {
+      if (mounted) Navigator.pop(context);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -85,66 +111,84 @@ class _ViewerScreenState extends State<ViewerScreen> {
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
         title: Text(
-          widget.title ??
-              GalleryProvider.formatDate(asset.createDateTime),
+          widget.title ?? GalleryProvider.formatDate(asset.createDateTime),
           style: const TextStyle(color: Colors.white),
         ),
-        actions: [
-          if (widget.slideshow)
-            IconButton(
-              icon: Icon(
-                _playingSlideshow ? Icons.pause : Icons.play_arrow,
-              ),
-              color: Colors.white,
-              tooltip: _playingSlideshow ? 'Pause slideshow' : 'Play slideshow',
-              onPressed: () {
-                if (_playingSlideshow) {
-                  _stopSlideshow();
-                } else {
-                  _startSlideshow();
-                }
-              },
-            ),
-          IconButton(
-            icon: Icon(isFav ? Icons.favorite : Icons.favorite_border),
-            color: isFav ? Colors.red : Colors.white,
-            tooltip: 'Favourite',
-            onPressed: () => gallery.toggleFavourite(asset.id),
-          ),
-          // Share lives here, in the overflow menu — no share button in
-          // the AppBar or bottom bar anymore.
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert, color: Colors.white),
-            tooltip: 'More',
-            onSelected: (value) {
-              if (value == 'share') gallery.quickShare(asset);
-            },
-            itemBuilder: (_) => const [
-              PopupMenuItem(
-                value: 'share',
-                child: Row(
-                  children: [
-                    Icon(Icons.share),
-                    SizedBox(width: 8),
-                    Text('Share'),
+        actions: _awaitingPage
+            ? []
+            : [
+                if (widget.slideshow)
+                  IconButton(
+                    icon: Icon(
+                      _playingSlideshow ? Icons.pause : Icons.play_arrow,
+                    ),
+                    color: Colors.white,
+                    tooltip: _playingSlideshow
+                        ? 'Pause slideshow'
+                        : 'Play slideshow',
+                    onPressed: () {
+                      if (_playingSlideshow) {
+                        _stopSlideshow();
+                      } else {
+                        _startSlideshow();
+                      }
+                    },
+                  ),
+                IconButton(
+                  icon: Icon(isFav ? Icons.favorite : Icons.favorite_border),
+                  color: isFav ? Colors.red : Colors.white,
+                  tooltip: 'Favourite',
+                  onPressed: () => gallery.toggleFavourite(asset.id),
+                ),
+                // Share lives here, in the overflow menu — no share button in
+                // the AppBar or bottom bar anymore.
+                PopupMenuButton<String>(
+                  icon: const Icon(Icons.more_vert, color: Colors.white),
+                  tooltip: 'More',
+                  onSelected: (value) {
+                    if (value == 'share') gallery.quickShare(asset);
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(
+                      value: 'share',
+                      child: Row(
+                        children: [
+                          Icon(Icons.share),
+                          SizedBox(width: 8),
+                          Text('Share'),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
-              ),
-            ],
-          ),
-          IconButton(
-            icon: const Icon(Icons.info_outline),
-            color: Colors.white,
-            tooltip: 'Details',
-            onPressed: () => _showInfo(context, gallery, asset),
-          ),
-        ],
+                IconButton(
+                  icon: const Icon(Icons.info_outline),
+                  color: Colors.white,
+                  tooltip: 'Details',
+                  onPressed: () => _showInfo(context, gallery, asset),
+                ),
+              ],
       ),
       body: PageView.builder(
         controller: _controller,
-        itemCount: widget.items.length,
-        onPageChanged: (i) => setState(() => _index = i),
+        itemCount: widget.timeline?.count ?? widget.items.length,
+        onPageChanged: _changed,
         itemBuilder: (context, i) {
+          if (widget.timeline != null) {
+            return FutureBuilder<List<AssetEntity>>(
+              future: widget.timeline!.page(i),
+              builder: (_, snapshot) {
+                if (snapshot.hasError)
+                  return const Center(child: Text('Unable to load media'));
+                if (!snapshot.hasData || snapshot.data!.isEmpty)
+                  return const Center(child: CircularProgressIndicator());
+                final item = snapshot.data![i % pageLength];
+                return item.type == AssetType.video
+                    ? _VideoPage(asset: item)
+                    : _ZoomableImage(asset: item);
+              },
+            );
+          }
           final item = widget.items[i];
           if (item.type == AssetType.video) {
             return _VideoPage(asset: item);
@@ -152,77 +196,83 @@ class _ViewerScreenState extends State<ViewerScreen> {
           return _ZoomableImage(asset: item);
         },
       ),
-      bottomNavigationBar: Container(
-        color: Colors.black,
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: SafeArea(
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              if (asset.type == AssetType.image)
-                _ViewerAction(
-                  icon: Icons.edit,
-                  label: 'Edit',
-                  onTap: () async {
-                    final saved = await pushMoss<bool>(
-                      context,
-                      EditScreen(asset: asset),
-                    );
-                    if (saved == true && context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Edited copy saved to gallery.'),
-                        ),
-                      );
-                    }
-                  },
+      bottomNavigationBar: _awaitingPage
+          ? null
+          : Container(
+              color: Colors.black,
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: SafeArea(
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    if (asset.type == AssetType.image)
+                      _ViewerAction(
+                        icon: Icons.edit,
+                        label: 'Edit',
+                        onTap: () async {
+                          final saved = await pushMoss<bool>(
+                            context,
+                            EditScreen(asset: asset),
+                          );
+                          if (saved == true && context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Edited copy saved to gallery.'),
+                              ),
+                            );
+                          }
+                        },
+                      ),
+                    _ViewerAction(
+                      icon: Icons.lock,
+                      label: 'Lock',
+                      onTap: () async {
+                        if (!gallery.hasPin) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Set a PIN in the Locked folder first.',
+                              ),
+                            ),
+                          );
+                          return;
+                        }
+                        final ok = await gallery.lockAsset(asset);
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              ok
+                                  ? 'Moved to locked folder.'
+                                  : 'Could not lock.',
+                            ),
+                          ),
+                        );
+                        if (ok) Navigator.of(context).pop();
+                      },
+                    ),
+                    _ViewerAction(
+                      icon: Icons.delete,
+                      label: 'Delete',
+                      onTap: () async {
+                        final ok = await gallery.moveToTrash(asset);
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              ok
+                                  ? 'Moved to trash (30 days).'
+                                  : 'Could not delete.',
+                            ),
+                          ),
+                        );
+                        if (ok) Navigator.of(context).pop();
+                      },
+                    ),
+                  ],
                 ),
-              _ViewerAction(
-                icon: Icons.lock,
-                label: 'Lock',
-                onTap: () async {
-                  if (!gallery.hasPin) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Set a PIN in the Locked folder first.'),
-                      ),
-                    );
-                    return;
-                  }
-                  final ok = await gallery.lockAsset(asset);
-                  if (!context.mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        ok ? 'Moved to locked folder.' : 'Could not lock.',
-                      ),
-                    ),
-                  );
-                  if (ok) Navigator.of(context).pop();
-                },
               ),
-              _ViewerAction(
-                icon: Icons.delete,
-                label: 'Delete',
-                onTap: () async {
-                  final ok = await gallery.moveToTrash(asset);
-                  if (!context.mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        ok
-                            ? 'Moved to trash (30 days).'
-                            : 'Could not delete.',
-                      ),
-                    ),
-                  );
-                  if (ok) Navigator.of(context).pop();
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
+            ),
     );
   }
 
@@ -264,7 +314,10 @@ class _ViewerScreenState extends State<ViewerScreen> {
                 'Time',
                 '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}',
               ),
-              _infoRow('Type', asset.type == AssetType.video ? 'Video' : 'Photo'),
+              _infoRow(
+                'Type',
+                asset.type == AssetType.video ? 'Video' : 'Photo',
+              ),
               _infoRow('Resolution', '${asset.width} × ${asset.height}'),
               if (size != null)
                 _infoRow('Size', GalleryProvider.formatBytes(size)),
@@ -280,21 +333,18 @@ class _ViewerScreenState extends State<ViewerScreen> {
   }
 
   Widget _infoRow(String label, String value) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 3),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: 90,
-              child: Text(
-                label,
-                style: const TextStyle(color: Colors.grey),
-              ),
-            ),
-            Expanded(child: Text(value)),
-          ],
+    padding: const EdgeInsets.symmetric(vertical: 3),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 90,
+          child: Text(label, style: const TextStyle(color: Colors.grey)),
         ),
-      );
+        Expanded(child: Text(value)),
+      ],
+    ),
+  );
 }
 
 /// Full-screen photo with pinch zoom + double-tap zoom.
@@ -319,14 +369,15 @@ class _ZoomableImageState extends State<_ZoomableImage>
   @override
   void initState() {
     super.initState();
-    _animController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 250),
-    )..addListener(() {
-        if (_animation != null) {
-          _controller.value = _animation!.value;
-        }
-      });
+    _animController =
+        AnimationController(
+          vsync: this,
+          duration: const Duration(milliseconds: 250),
+        )..addListener(() {
+          if (_animation != null) {
+            _controller.value = _animation!.value;
+          }
+        });
   }
 
   @override
@@ -341,28 +392,23 @@ class _ZoomableImageState extends State<_ZoomableImage>
     final targetScale = currentScale < 1.5
         ? 2.0
         : currentScale < 3.0
-            ? 4.0
-            : 1.0;
-    final target = targetScale == 1.0
-        ? Matrix4.identity()
-        : Matrix4.identity()
-          ..translateByDouble(
-            _doubleTapPosition.dx,
-            _doubleTapPosition.dy,
-            0.0,
-            1.0,
-          )
-          ..scaleByDouble(targetScale, targetScale, targetScale, 1.0)
-          ..translateByDouble(
-            -_doubleTapPosition.dx,
-            -_doubleTapPosition.dy,
-            0.0,
-            1.0,
-          );
-    _animation = Matrix4Tween(
-      begin: _controller.value,
-      end: target,
-    ).animate(
+        ? 4.0
+        : 1.0;
+    final target = targetScale == 1.0 ? Matrix4.identity() : Matrix4.identity()
+      ..translateByDouble(
+        _doubleTapPosition.dx,
+        _doubleTapPosition.dy,
+        0.0,
+        1.0,
+      )
+      ..scaleByDouble(targetScale, targetScale, targetScale, 1.0)
+      ..translateByDouble(
+        -_doubleTapPosition.dx,
+        -_doubleTapPosition.dy,
+        0.0,
+        1.0,
+      );
+    _animation = Matrix4Tween(begin: _controller.value, end: target).animate(
       CurvedAnimation(parent: _animController, curve: Curves.easeOutCubic),
     );
     _animController.forward(from: 0);
@@ -390,11 +436,7 @@ class _ZoomableImageState extends State<_ZoomableImage>
               );
             },
             errorBuilder: (context, error, stackTrace) => const Center(
-              child: Icon(
-                Icons.broken_image,
-                color: Colors.white,
-                size: 48,
-              ),
+              child: Icon(Icons.broken_image, color: Colors.white, size: 48),
             ),
           ),
         ),

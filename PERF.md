@@ -19,3 +19,30 @@ Run `flutter test test/size_snapshot_test.dart` and `flutter test test/photos_re
 ## Phone measurements still needed
 
 No physical Android device was attached. Startup time, fling frame times, memory, CPU after 10 seconds and idle CPU after 60 seconds are unmeasured for both versions. The near-idle target remains unverified. Profile both tags on the same mid-range phone with the same 10,000+ media library, permissions and cache state. Use Flutter profile mode and DevTools to record the first thumbnail, fast fling and idle trace. Separately check full, limited and denied access, and an in-place signed update with favourites, notes, tags, Trash and vault items.
+
+# Phase 2 — viewport paging
+
+From v2.1.0, the previous initial page of 100 plus all remaining pages has changed to a 48-item range and a six-page LRU (288 ordinary resident assets maximum). Selected records are retained separately. Android still scans lightweight metadata for day counts, media counts, anniversaries and per-page fingerprints. Custom orderings and ID filters can also return ordered IDs. No full AssetEntity list is requested on the initial Photos tab. Albums, Search and Profile explicitly request a complete secondary catalog in a worker isolate, discarded on returning to Photos. A running secondary worker can finish after leaving the tab, but a stale result is discarded.
+
+## First decoded thumbnail
+
+The Linux Flutter debug widget test produced these wall-clock results in milliseconds. Each row is a fresh test process. Each subsequent mount clears Flutter's image cache and live images.
+
+| Process | First | Repeat 1 | Repeat 2 | Repeat 3 | Repeat 4 |
+|---|---:|---:|---:|---:|---:|
+| 1 | 1455 | 325 | 363 | 317 | 290 |
+| 2 | 1419 | 386 | 298 | 260 | 282 |
+| 3 | 1338 | 269 | 270 | 316 | 297 |
+
+First-run median 1419 ms. Repeat median 297.5 ms. The first-run median exceeds the 1000 ms target. No comparable initial-thumbnail measurement exists for 2.1.0.
+
+Run three times with Flutter 3.50.4 using
+`flutter test --dart-define=MOSS_DISK_BENCH=true test/paging_test.dart -r expanded`.
+
+Each process creates 10,000 separate files with a repeated synthetic 320×320 JPEG before timing begins. The test clock starts before local directory enumeration and bucketing (400 days), mounts the real gallery, reads thumbnail files from disk, decodes them and waits for a visible grid RawImage with a decoded frame and one further pump. Synthetic asset IDs and range reads stand in for Android. No OS cache flush, MediaStore, camera originals, Android GPU or physical-device timing is included. Widget test frames are manually pumped. These measurements cannot establish device fling smoothness.
+
+Initial load used 48 records. Nine jumps across the timeline requested 11 distinct ranges in total including the first range, reaching offset 8976 without reading all intervening pages. A separate test covers the last partial page and bounded eviction. The initial decoded image cache held 2,457,600 bytes. The app uses a 48 MiB image-cache ceiling for headroom across multiple screens and densities. Android photo_manager 3.12.0 does not expose native cancellation for an active Glide fetch. The grid skips detached work where possible.
+
+## Android validation
+
+An ADB device was unavailable. Install the Phase 2 build on a test phone, grant permission and open Photos. Check Profile → Diagnostics & logs for the performance entry “First Photos thumbnail after permission”. It measures from starting the permitted library load until a decoded thumbnail in the viewport completes a Flutter frame. Use DevTools in profile mode to check fling jank and CPU on the same 10,000+ asset phone. Verify revocation, limited access, rotation, new media, filters and edits during scrolling.

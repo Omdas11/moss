@@ -1,3 +1,5 @@
+import 'paged_grid.dart';
+
 import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:provider/provider.dart';
@@ -18,27 +20,51 @@ class _PhotosScreenState extends State<PhotosScreen> {
   double _scaleBase = 3;
   @override
   Widget build(BuildContext context) {
-    final gallery = context.watch<GalleryProvider>();
+    final gallery = context.read<GalleryProvider>();
+    context.select<GalleryProvider, Object>(
+      (g) => (
+        g.timeline,
+        g.permission,
+        g.permissionPermanentlyDenied,
+        g.loading,
+        g.error,
+        g.columns,
+        g.photosView,
+        g.chip,
+        g.sort,
+        g.filterYear,
+        g.filterMonth,
+        g.filterDay,
+        g.minSizeBytes,
+        g.selected.isNotEmpty,
+        g.timeline == null ? g.assets.length : 0,
+      ),
+    );
+    final timeline = gallery.timeline;
+    final empty = timeline == null
+        ? gallery.assets.isEmpty
+        : timeline.count == 0;
     final scheme = Theme.of(context).colorScheme;
 
     if (!gallery.hasPermission) {
       return _PermissionPrompt(
         onAllow: () => gallery.requestPermission(),
-        showSettings: gallery.permission == PermissionState.denied ||
+        showSettings:
+            gallery.permission == PermissionState.denied ||
             gallery.permission == PermissionState.restricted ||
             gallery.permissionPermanentlyDenied,
         onOpenSettings: () => gallery.openSettings(),
       );
     }
 
-    if (gallery.error != null && gallery.assets.isEmpty) {
+    if (gallery.error != null && empty) {
       return _LoadErrorView(
         message: gallery.error!,
         onRetry: () => gallery.refresh(),
       );
     }
 
-    if (gallery.loading && gallery.assets.isEmpty) {
+    if (gallery.loading && empty) {
       // Visible loading state — title, text and progress bar, not just
       // grey skeleton tiles, so a slow load never looks like a blank
       // screen. (A 30s watchdog in loadLibrary turns a stuck load into
@@ -77,8 +103,7 @@ class _PhotosScreenState extends State<PhotosScreen> {
           Expanded(
             child: GridView.builder(
               padding: const EdgeInsets.all(16),
-              gridDelegate:
-                  const SliverGridDelegateWithFixedCrossAxisCount(
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 3,
                 mainAxisSpacing: 8,
                 crossAxisSpacing: 8,
@@ -91,7 +116,7 @@ class _PhotosScreenState extends State<PhotosScreen> {
       );
     }
 
-    if (gallery.assets.isEmpty) {
+    if (empty && (timeline == null || !gallery.hasActiveFilters)) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -115,7 +140,9 @@ class _PhotosScreenState extends State<PhotosScreen> {
       );
     }
 
-    final items = gallery.filteredAssets;
+    final items = timeline == null
+        ? gallery.filteredAssets
+        : const <AssetEntity>[];
     final selecting = gallery.selected.isNotEmpty;
     final view = gallery.photosView;
 
@@ -174,10 +201,7 @@ class _PhotosScreenState extends State<PhotosScreen> {
           SliverToBoxAdapter(
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(
-                horizontal: 16,
-                vertical: 8,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: Row(
                 children: [
                   for (final c in MossFilter.values)
@@ -238,7 +262,7 @@ class _PhotosScreenState extends State<PhotosScreen> {
               ),
             ),
           // Memories banner
-          if (gallery.memories.isNotEmpty && !selecting)
+          if (gallery.memoryCount > 0 && !selecting)
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
@@ -258,7 +282,7 @@ class _PhotosScreenState extends State<PhotosScreen> {
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
-                              'On this day: ${gallery.memories.length} photos from past years',
+                              'On this day: ${gallery.memoryCount} photos from past years',
                               style: TextStyle(
                                 color: scheme.onSecondaryContainer,
                                 fontWeight: FontWeight.w600,
@@ -277,10 +301,11 @@ class _PhotosScreenState extends State<PhotosScreen> {
               ),
             ),
           // Selection action bar
-          if (selecting)
-            const SliverToBoxAdapter(child: SelectionActionBar()),
+          if (selecting) const SliverToBoxAdapter(child: SelectionActionBar()),
           // Timeline grid / list
-          if (items.isEmpty)
+          if (timeline != null && timeline.count > 0)
+            PagedGrid(timeline, view, gallery.columns)
+          else if (items.isEmpty)
             const SliverFillRemaining(
               child: Center(child: Text('Nothing matches these filters.')),
             )
@@ -298,22 +323,20 @@ class _PhotosScreenState extends State<PhotosScreen> {
     );
   }
 
-  void _openViewer(
-    BuildContext context,
-    List<AssetEntity> items,
-    int index,
-  ) {
-    pushMoss(
-      context,
-      ViewerScreen(items: items, initialIndex: index),
-    );
+  void _openViewer(BuildContext context, List<AssetEntity> items, int index) {
+    pushMoss(context, ViewerScreen(items: items, initialIndex: index));
   }
 
-  void _openMemories(BuildContext context, GalleryProvider gallery) {
+  Future<void> _openMemories(
+    BuildContext context,
+    GalleryProvider gallery,
+  ) async {
+    final items = await gallery.loadMemories();
+    if (!context.mounted || items.isEmpty) return;
     pushMoss(
       context,
       ViewerScreen(
-        items: gallery.memories,
+        items: items,
         initialIndex: 0,
         title: 'On this day',
         slideshow: true,
@@ -391,9 +414,7 @@ class _PhotosScreenState extends State<PhotosScreen> {
                   ),
                   for (final m in gallery.availableMonths.take(12))
                     ActionChip(
-                      label: Text(
-                        GalleryProvider.formatMonthYear(m.$1, m.$2),
-                      ),
+                      label: Text(GalleryProvider.formatMonthYear(m.$1, m.$2)),
                       onPressed: () {
                         gallery.setMonthFilter(m.$1, m.$2);
                         Navigator.of(ctx).pop();
@@ -402,10 +423,7 @@ class _PhotosScreenState extends State<PhotosScreen> {
                 ],
               ),
               const SizedBox(height: 16),
-              const Text(
-                'Size',
-                style: TextStyle(fontWeight: FontWeight.w700),
-              ),
+              const Text('Size', style: TextStyle(fontWeight: FontWeight.w700)),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
@@ -453,14 +471,14 @@ class _HeaderBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final gallery = context.watch<GalleryProvider>();
+    final gallery = context.read<GalleryProvider>();
     final scheme = Theme.of(context).colorScheme;
-    final photos = gallery.assets
-        .where((a) => a.type == AssetType.image)
-        .length;
-    final videos = gallery.assets
-        .where((a) => a.type == AssetType.video)
-        .length;
+    final photos = gallery.timeline == null
+        ? gallery.assets.where((a) => a.type == AssetType.image).length
+        : gallery.timeline!.count - gallery.timeline!.videos;
+    final videos =
+        gallery.timeline?.videos ??
+        gallery.assets.where((a) => a.type == AssetType.video).length;
 
     return SliverAppBar(
       expandedHeight: 230,
@@ -505,9 +523,7 @@ class _HeaderBar extends StatelessWidget {
                       const SizedBox(width: 12),
                       Text(
                         'Moss',
-                        style: Theme.of(context)
-                            .textTheme
-                            .headlineMedium,
+                        style: Theme.of(context).textTheme.headlineMedium,
                       ),
                     ],
                   ),
@@ -519,17 +535,17 @@ class _HeaderBar extends StatelessWidget {
                       fontWeight: FontWeight.w600,
                     ),
                   ),
-                  if (gallery.loadingMore) ...[
+                  if (gallery.timeline == null && gallery.loadingMore) ...[
                     const SizedBox(height: 6),
                     LinearProgressIndicator(
                       value: gallery.loadProgress,
                       borderRadius: BorderRadius.circular(4),
                     ),
                   ],
-                  if (gallery.memories.isNotEmpty) ...[
+                  if (gallery.memoryCount > 0) ...[
                     const SizedBox(height: 8),
                     Text(
-                      'Memories: ${gallery.memories.length} photos from this day in past years — tap the banner below to relive them.',
+                      'Memories: ${gallery.memoryCount} photos from this day in past years — tap the banner below to relive them.',
                       style: TextStyle(
                         color: scheme.onSurfaceVariant,
                         fontSize: 13,
@@ -550,15 +566,13 @@ class _HeaderBar extends StatelessWidget {
 class _ViewToggle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    final gallery = context.watch<GalleryProvider>();
+    final gallery = context.read<GalleryProvider>();
     return PopupMenuButton<MossView>(
-      icon: Icon(
-        switch (gallery.photosView) {
-          MossView.grid => Icons.grid_view,
-          MossView.compact => Icons.view_comfy,
-          MossView.list => Icons.view_list,
-        },
-      ),
+      icon: Icon(switch (gallery.photosView) {
+        MossView.grid => Icons.grid_view,
+        MossView.compact => Icons.view_comfy,
+        MossView.list => Icons.view_list,
+      }),
       tooltip: 'View: ${gallery.photosView.label}',
       onSelected: (v) => gallery.setPhotosView(v),
       itemBuilder: (_) => [
@@ -614,10 +628,7 @@ class _LoadErrorView extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
             ),
             const SizedBox(height: 16),
-            FilledButton(
-              onPressed: onRetry,
-              child: const Text('Try again'),
-            ),
+            FilledButton(onPressed: onRetry, child: const Text('Try again')),
           ],
         ),
       ),
@@ -655,10 +666,10 @@ class _PermissionPrompt extends StatelessWidget {
             Text(
               showSettings
                   ? 'Photo access was denied. Allow it again from system '
-                      'settings — Moss still cannot see your photos until '
-                      'then.'
+                        'settings — Moss still cannot see your photos until '
+                        'then.'
                   : 'Your photos stay on your phone. Moss is fully offline — '
-                      'nothing is uploaded anywhere.',
+                        'nothing is uploaded anywhere.',
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 16),
@@ -713,11 +724,7 @@ class _TimelineSlivers extends StatelessWidget {
     try {
       return _build(context);
     } catch (e) {
-      MossLog().log(
-        'photos',
-        'Timeline failed to build: $e',
-        level: 'error',
-      );
+      MossLog().log('photos', 'Timeline failed to build: $e', level: 'error');
       return SliverToBoxAdapter(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -740,8 +747,7 @@ class _TimelineSlivers extends StatelessWidget {
               ),
               const SizedBox(height: 16),
               FilledButton(
-                onPressed: () =>
-                    context.read<GalleryProvider>().refresh(),
+                onPressed: () => context.read<GalleryProvider>().refresh(),
                 child: const Text('Try again'),
               ),
             ],
@@ -783,80 +789,64 @@ class _TimelineSlivers extends StatelessWidget {
           ),
           switch (view) {
             MossView.list => SliverList(
-                delegate: SliverChildBuilderDelegate(
-                  (ctx, i) {
-                    final entry = groups[key]![i];
-                    final asset = entry.$2;
-                    final selected =
-                        gallery.selected.contains(asset.id);
-                    return AssetListRow(
-                      asset: asset,
-                      selected: selected,
-                      onTap: () => _tap(context, gallery, asset, entry.$1),
-                      onLongPress: () =>
-                          _longPress(context, gallery, asset),
-                    );
-                  },
-                  childCount: groups[key]!.length,
-                ),
-              ),
+              delegate: SliverChildBuilderDelegate((ctx, i) {
+                final entry = groups[key]![i];
+                final asset = entry.$2;
+                final selected = gallery.selected.contains(asset.id);
+                return AssetListRow(
+                  asset: asset,
+                  selected: selected,
+                  onTap: () => _tap(context, gallery, asset, entry.$1),
+                  onLongPress: () => _longPress(context, gallery, asset),
+                );
+              }, childCount: groups[key]!.length),
+            ),
             MossView.compact => SliverPadding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                sliver: SliverGrid(
-                  gridDelegate:
-                      const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 5,
-                    mainAxisSpacing: 4,
-                    crossAxisSpacing: 4,
-                  ),
-                  delegate: SliverChildBuilderDelegate(
-                    (ctx, i) {
-                      final entry = groups[key]![i];
-                      final asset = entry.$2;
-                      return AssetThumb(
-                        asset: asset,
-                        size: 80,
-                        borderRadius: 12,
-                        selected: gallery.selected.contains(asset.id),
-                        isFavourite: gallery.isFavourite(asset.id),
-                        onTap: () => _tap(context, gallery, asset, entry.$1),
-                        onLongPress: () =>
-                            _longPress(context, gallery, asset),
-                      );
-                    },
-                    childCount: groups[key]!.length,
-                  ),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              sliver: SliverGrid(
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 5,
+                  mainAxisSpacing: 4,
+                  crossAxisSpacing: 4,
                 ),
+                delegate: SliverChildBuilderDelegate((ctx, i) {
+                  final entry = groups[key]![i];
+                  final asset = entry.$2;
+                  return AssetThumb(
+                    asset: asset,
+                    size: 80,
+                    borderRadius: 12,
+                    selected: gallery.selected.contains(asset.id),
+                    isFavourite: gallery.isFavourite(asset.id),
+                    onTap: () => _tap(context, gallery, asset, entry.$1),
+                    onLongPress: () => _longPress(context, gallery, asset),
+                  );
+                }, childCount: groups[key]!.length),
               ),
+            ),
             MossView.grid => SliverPadding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                sliver: SliverGrid(
-                  gridDelegate:
-                      SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: columns,
-                    mainAxisSpacing: 8,
-                    crossAxisSpacing: 8,
-                  ),
-                  delegate: SliverChildBuilderDelegate(
-                    (ctx, i) {
-                      final entry = groups[key]![i];
-                      final asset = entry.$2;
-                      return AssetThumb(
-                        asset: asset,
-                        size: 100,
-                        borderRadius: 18,
-                        selected: gallery.selected.contains(asset.id),
-                        isFavourite: gallery.isFavourite(asset.id),
-                        onTap: () =>
-                            _tap(context, gallery, asset, entry.$1),
-                        onLongPress: () =>
-                            _longPress(context, gallery, asset),
-                      );
-                    },
-                    childCount: groups[key]!.length,
-                  ),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              sliver: SliverGrid(
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns,
+                  mainAxisSpacing: 8,
+                  crossAxisSpacing: 8,
                 ),
+                delegate: SliverChildBuilderDelegate((ctx, i) {
+                  final entry = groups[key]![i];
+                  final asset = entry.$2;
+                  return AssetThumb(
+                    asset: asset,
+                    size: 100,
+                    borderRadius: 18,
+                    selected: gallery.selected.contains(asset.id),
+                    isFavourite: gallery.isFavourite(asset.id),
+                    onTap: () => _tap(context, gallery, asset, entry.$1),
+                    onLongPress: () => _longPress(context, gallery, asset),
+                  );
+                }, childCount: groups[key]!.length),
               ),
+            ),
           },
         ],
       ],

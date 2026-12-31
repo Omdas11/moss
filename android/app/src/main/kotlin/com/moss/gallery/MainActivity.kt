@@ -89,7 +89,25 @@ class MainActivity : FlutterActivity() {
             messenger, "moss.storage", StandardMethodCodec.INSTANCE,
             messenger.makeBackgroundTaskQueue()
         ).setMethodCallHandler { call, result ->
-            if (call.method == "getMediaSizes") {
+            if (call.method == "folders") {
+                try {
+                    val folders = linkedMapOf<String,String>()
+                    val pathColumn = if (Build.VERSION.SDK_INT >= 29) "relative_path" else "bucket_display_name"
+                    contentResolver.query(MediaStore.Files.getContentUri("external"),
+                        arrayOf(pathColumn), "media_type IN (1,3)", null, null)?.use {
+                        while (it.moveToNext()) {
+                            val path = it.getString(0)?.trimEnd('/') ?: continue
+                            folders[path.substringAfterLast('/')] = "$path/"
+                        }
+                    }
+                    result.success(folders)
+                } catch (_: Exception) {
+                    result.error("UNAVAILABLE", "Cannot read folders", null)
+                }
+            } else if (call.method == "timeline") {
+                try { result.success(timeline(contentResolver, call)) }
+                catch (_: Exception) { result.error("UNAVAILABLE", "Cannot read timeline", null) }
+            } else if (call.method == "getMediaSizes") {
                 try {
                     val sizes = HashMap<String, Long>()
                     val cursor = contentResolver.query(

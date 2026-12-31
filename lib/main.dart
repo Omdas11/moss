@@ -14,6 +14,9 @@ import 'screens/search_screen.dart';
 import 'services/diagnostics.dart';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  // ~2.35 MiB per measured viewport, allowing several screens and zoom.
+  imageCache.maximumSizeBytes = 48 * 1024 * 1024;
   // A widget that throws during build renders as a blank grey screen in
   // release mode (v1.1.0 Photos tab). Never let that happen silently
   // again: log every widget/provider error, and replace the failed
@@ -118,20 +121,54 @@ class MainShell extends StatefulWidget {
   State<MainShell> createState() => _MainShellState();
 }
 
-class _MainShellState extends State<MainShell> {
+class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed)
+      context.read<GalleryProvider>().scheduleRefresh();
+  }
+
+  void _select(int i) {
+    context.read<GalleryProvider>().needCatalog(i != 0);
+    setState(() => _index = i);
+  }
+
   int _index = 0;
 
-  void _goToPhotos() => setState(() => _index = 0);
+  void _goToPhotos() => _select(0);
 
   @override
   Widget build(BuildContext context) {
-    final screens = [
-      const PhotosScreen(),
-      AlbumsScreen(onGoToPhotos: _goToPhotos),
-      const SearchScreen(),
-      ProfileScreen(active: _index == 3),
-    ];
-
+    final state = context.select<GalleryProvider, (bool, String?)>(
+      (g) => (g.timeline != null && !g.catalogReady, g.catalogError),
+    );
+    final secondary = state.$1
+        ? Center(
+            child: state.$2 == null
+                ? const CircularProgressIndicator()
+                : TextButton(
+                    onPressed: context.read<GalleryProvider>().loadCatalog,
+                    child: const Text('Retry loading library'),
+                  ),
+          )
+        : switch (_index) {
+            1 => AlbumsScreen(onGoToPhotos: _goToPhotos),
+            2 => const SearchScreen(),
+            3 => const ProfileScreen(),
+            _ => const SizedBox.shrink(),
+          };
     return Scaffold(
       // No top AppBar here: each tab owns its header (Photos uses a
       // SliverAppBar, the others a plain AppBar). The bottom nav is a
@@ -144,8 +181,8 @@ class _MainShellState extends State<MainShell> {
               // Changing the key remounts the tabs after a "Try again"
               // on an error screen.
               key: ValueKey<int>(tick),
-              index: _index,
-              children: screens,
+              index: _index == 0 ? 0 : 1,
+              children: [const PhotosScreen(), secondary],
             ),
           ),
           Positioned(
@@ -154,10 +191,7 @@ class _MainShellState extends State<MainShell> {
             bottom: 16,
             child: SafeArea(
               top: false,
-              child: _FloatingNav(
-                index: _index,
-                onSelect: (i) => setState(() => _index = i),
-              ),
+              child: _FloatingNav(index: _index, onSelect: _select),
             ),
           ),
         ],
