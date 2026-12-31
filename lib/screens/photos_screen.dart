@@ -461,7 +461,6 @@ class _PhotosScreenState extends State<PhotosScreen> {
             Expanded(child: body),
           ],
           ),
-        ),
     );
   }
 
