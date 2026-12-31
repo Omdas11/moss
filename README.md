@@ -1,4 +1,4 @@
-# Moss 2.3.0-unstable.1 · Android · Build 7
+# Moss 2.4.0 · Android · Build 8
 
 Moss is an offline gallery. The Photos tab reads nearby pages of 48 items and keeps up to six pages. Its fern and firefly animation pauses when you scroll away or enable reduced motion. Manrope is bundled under the [SIL Open Font License](assets/fonts/OFL.txt).
 
